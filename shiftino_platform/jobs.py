@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 
 from .db import Database, dumps, now
+from .keys import shift_core_key, shift_key
 from .sources import SourceError, flatten_pages
 
 
@@ -42,12 +43,32 @@ def stable_id(prefix: str, values: list[Any]) -> str:
     raw = "|".join("" if value is None else str(value) for value in values)
     return f"{prefix}:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
 
-
 def require(item: dict[str, Any], key: str, value: Any, db: Database, run_id: int, entity: str) -> bool:
     if value in (None, ""):
         db.issue(run_id, "blocking", f"{entity.upper()}_MISSING_{key.upper()}", entity, str(first(item, "id", "uuid", "code", default="")), item)
         return False
     return True
+
+
+def resolve_shift_keys(db: Database, shift_id: Any, payload: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Resolve the full canonical key and address-free fallback for a source row."""
+    source_id = str(shift_id) if shift_id not in (None, "") else None
+    if source_id:
+        row = db.conn.execute("SELECT shift_key,shift_core_key FROM shifts WHERE source_shift_id=?", (source_id,)).fetchone()
+        if row and row[0]:
+            return row[0], row[1]
+    title = first(payload, "title", default="")
+    start = first(payload, "start_date", "start_at", "start")
+    end = first(payload, "end_date", "end_at", "end")
+    task = first(payload, "task_name", "task_id", "task")
+    address = first(payload, "location_address", "address", "place_address", default="")
+    full = shift_key(title, start, end, address, task) if payload else None
+    core = shift_core_key(title, start, end, task) if payload else None
+    if core:
+        matches = db.rows("SELECT shift_key,shift_core_key FROM shifts WHERE shift_core_key=?", (core,))
+        if len(matches) == 1:
+            return matches[0]["shift_key"], core
+    return full, core
 
 
 def start_run(db: Database, source: str, batch_id: str | None, params: dict[str, Any]) -> tuple[int, str]:
@@ -190,6 +211,27 @@ def sync_shifts(db: Database, client: Any, params: dict[str, Any] | None = None,
             capacity, booked = parsed
             active = truth(first(item, "is_active", "active", default=False)) or 0
             canceled = first(item, "canceled_at", "canceled")
+            address = first(item, "location_address", "address", "place_address")
+            location = first(item, "location", "place", "hub", "location_name", "location_code")
+            if isinstance(location, dict):
+                location_name = first(location, "name", "title", "label")
+                location_code = first(location, "code", "slug", "id")
+            else:
+                location_name, location_code = (str(location) if location else None), None
+            address_text = str(address or "")
+            task_value = first(item, "task_name", "task", "task_id")
+            key = shift_key(title, start, end, address_text, task_value)
+            core_key = shift_core_key(title, start, end, task_value)
+            if "منطقه ۱۸" in address_text or "منطقه 18" in address_text or "۴۵ متری زرند" in address_text or "45 متری زرند" in address_text or "زرند" in address_text:
+                location_name, location_code = "Zarand", "Z"
+            elif "مهرآباد" in address_text or "شهید محسن نجفی" in address_text:
+                location_name, location_code = "Mehrabad", "M"
+            elif not location_name:
+                title_text = str(title)
+                if "مهرآباد" in title_text:
+                    location_name, location_code = "Mehrabad", "M"
+                elif "زرند" in title_text:
+                    location_name, location_code = "Zarand", "Z"
             if active and canceled:
                 db.issue(run_id, "warning", "SHIFT_ACTIVE_AND_CANCELED", "shift", sid, item)
             payload = dict(item)
@@ -197,10 +239,10 @@ def sync_shifts(db: Database, client: Any, params: dict[str, Any] | None = None,
             if not dry_run:
                 stamp = now()
                 db.conn.execute(
-                    """INSERT INTO shifts(source_shift_id,task_id,task_name,title,start_at,end_at,total_capacity,booked_count,is_active,canceled_at,first_seen_at,last_seen_at,sync_run_id,source_payload)
-                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                       ON CONFLICT(source_shift_id) DO UPDATE SET task_id=excluded.task_id,task_name=excluded.task_name,title=excluded.title,start_at=excluded.start_at,end_at=excluded.end_at,total_capacity=excluded.total_capacity,booked_count=excluded.booked_count,is_active=excluded.is_active,canceled_at=excluded.canceled_at,last_seen_at=excluded.last_seen_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload""",
-                    (sid, first(item, "task_id"), first(item, "task_name", "task"), str(title), str(start), str(end), capacity, booked, active, canceled, stamp, stamp, run_id, dumps(item)),
+                    """INSERT INTO shifts(source_shift_id,task_id,task_name,title,start_at,end_at,total_capacity,booked_count,is_active,canceled_at,first_seen_at,last_seen_at,sync_run_id,source_payload,location_code,location_name,shift_key,shift_core_key)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(source_shift_id) DO UPDATE SET task_id=excluded.task_id,task_name=excluded.task_name,title=excluded.title,start_at=excluded.start_at,end_at=excluded.end_at,total_capacity=excluded.total_capacity,booked_count=excluded.booked_count,is_active=excluded.is_active,canceled_at=excluded.canceled_at,last_seen_at=excluded.last_seen_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload,location_code=excluded.location_code,location_name=excluded.location_name,shift_key=excluded.shift_key,shift_core_key=excluded.shift_core_key""",
+                    (sid, first(item, "task_id"), first(item, "task_name", "task"), str(title), str(start), str(end), capacity, booked, active, canceled, stamp, stamp, run_id, dumps(item), location_code, location_name, key, core_key),
                 )
             written += 1
         return written
@@ -282,7 +324,12 @@ def sync_attendance(db: Database, client: Any, params: dict[str, Any] | None = N
                 db.issue(run_id, "blocking", "ATTENDANCE_NOT_OBJECT", "attendance", None, {"value": item})
                 continue
             uid = first(item, "user_id", "source_user_id", "employee_id", "user", default="")
+            user_payload = item.get("user") if isinstance(item.get("user"), dict) else {}
+            if isinstance(uid, dict):
+                uid = first(uid, "id", "user_id", "source_user_id")
             shift_id = first(item, "shift_id", "source_shift_id")
+            shift_payload = item.get("shift") if isinstance(item.get("shift"), dict) else {}
+            attendance_shift_key, attendance_core_key = resolve_shift_keys(db, shift_id, shift_payload)
             event_type = str(first(item, "event_type", "type", "action", default="")).lower()
             event_at = first(item, "event_at", "timestamp", "created_at", "time")
             if not event_at and first(item, "checked_in_at"):
@@ -291,11 +338,21 @@ def sync_attendance(db: Database, client: Any, params: dict[str, Any] | None = N
                 event_type, event_at = "check_out", first(item, "checked_out_at")
             if not event_type:
                 event_type = "unknown"
+            if not dry_run and user_payload and uid:
+                stamp = now()
+                db.conn.execute("""INSERT INTO users(source_user_id,name,mobile,employee_code,gender,is_active,first_seen_at,last_seen_at,sync_run_id,source_payload)
+                    VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_user_id) DO UPDATE SET name=COALESCE(excluded.name,users.name),mobile=COALESCE(excluded.mobile,users.mobile),employee_code=COALESCE(excluded.employee_code,users.employee_code),last_seen_at=excluded.last_seen_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload""",
+                    (str(uid), first(user_payload, "name"), first(user_payload, "mobile", "phone"), first(user_payload, "employee_code", "personnel_code"), first(user_payload, "gender"), truth(first(user_payload, "is_active", "active")), stamp, stamp, run_id, dumps(user_payload)))
             if not (require(item, "user_id", uid, db, run_id, "attendance") and require(item, "event_at", event_at, db, run_id, "attendance")):
                 continue
             if not parse_datetime(event_at):
-                db.issue(run_id, "blocking", "ATTENDANCE_TIME_INVALID", "attendance", str(uid), item)
-                continue
+                if first(item, "checked_in_at"):
+                    event_type, event_at = "check_in", first(item, "checked_in_at")
+                elif first(item, "checked_out_at"):
+                    event_type, event_at = "check_out", first(item, "checked_out_at")
+                else:
+                    db.issue(run_id, "blocking", "ATTENDANCE_TIME_INVALID", "attendance", str(uid), item)
+                    continue
             if event_type not in {"check_in", "check_out"}:
                 db.issue(run_id, "warning", "ATTENDANCE_EVENT_TYPE_UNKNOWN", "attendance", str(uid), {"event_type": event_type, "payload": item})
             if db.scalar("SELECT COUNT(*) FROM users WHERE source_user_id=?", (str(uid),)) == 0:
@@ -305,8 +362,12 @@ def sync_attendance(db: Database, client: Any, params: dict[str, Any] | None = N
             eid = first(item, "id", "event_id", "attendance_id") or stable_id("attendance", [uid, shift_id, event_type, event_at])
             _write_history(db, "attendance", str(eid), item, run_id, dry_run)
             if not dry_run:
-                db.conn.execute("""INSERT INTO attendance_events(source_event_id,source_user_id,source_shift_id,event_type,event_at,status,observed_at,sync_run_id,source_payload) VALUES(?,?,?,?,?,?,?,?,?)
-                  ON CONFLICT(source_event_id) DO UPDATE SET source_user_id=excluded.source_user_id,source_shift_id=excluded.source_shift_id,event_type=excluded.event_type,event_at=excluded.event_at,status=excluded.status,observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload""", (str(eid), str(uid), str(shift_id) if shift_id else None, event_type, str(event_at), first(item, "status"), now(), run_id, dumps(item)))
+                db.conn.execute("""INSERT INTO attendance_events(source_event_id,source_user_id,source_shift_id,event_type,event_at,status,observed_at,sync_run_id,source_payload,shift_key,shift_core_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                  ON CONFLICT(source_event_id) DO UPDATE SET source_user_id=excluded.source_user_id,source_shift_id=excluded.source_shift_id,event_type=excluded.event_type,event_at=excluded.event_at,status=excluded.status,observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload,shift_key=excluded.shift_key,shift_core_key=excluded.shift_core_key""", (str(eid), str(uid), str(shift_id) if shift_id else None, event_type, str(event_at), first(item, "attendance_status", "status"), now(), run_id, dumps(item), attendance_shift_key, attendance_core_key))
+                if shift_id:
+                    rid = first(item, "reservation_id", "booking_id", "id") or stable_id("reservation", [shift_id, uid])
+                    db.conn.execute("""INSERT INTO shift_reservations(source_reservation_id,source_shift_id,source_user_id,status,reserved_at,canceled_at,observed_at,sync_run_id,source_payload,shift_key,shift_core_key)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_shift_id,source_user_id) DO UPDATE SET source_reservation_id=excluded.source_reservation_id,status=excluded.status,reserved_at=excluded.reserved_at,canceled_at=excluded.canceled_at,observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload,shift_key=excluded.shift_key,shift_core_key=excluded.shift_core_key""", (str(rid), str(shift_id), str(uid), str(first(item, "status", "reservation_status", default="reserved")), first(item, "booked_at", "reserved_at"), first(item, "canceled_at"), now(), run_id, dumps(item), attendance_shift_key, attendance_core_key))
             written += 1
         return written
 
@@ -348,11 +409,14 @@ def sync_reservations(db: Database, client: Any, params: dict[str, Any] | None =
                 db.issue(run_id, "warning", "RESERVATION_USER_NOT_FOUND", "reservation", uid, item)
             rid = first(item, "id", "reservation_id", "source_reservation_id") or stable_id("reservation", [sid, uid])
             status = str(first(item, "status", default="reserved"))
+            shift_row = db.conn.execute("SELECT shift_key,shift_core_key FROM shifts WHERE source_shift_id=?", (sid,)).fetchone()
+            reservation_shift_key = shift_row[0] if shift_row else None
+            reservation_core_key = shift_row[1] if shift_row else None
             payload = dict(item)
             _write_history(db, "reservation", f"{sid}:{uid}", payload, run_id, dry_run)
             if not dry_run:
-                db.conn.execute("""INSERT INTO shift_reservations(source_reservation_id,source_shift_id,source_user_id,status,reserved_at,canceled_at,observed_at,sync_run_id,source_payload) VALUES(?,?,?,?,?,?,?,?,?)
-                  ON CONFLICT(source_shift_id,source_user_id) DO UPDATE SET source_reservation_id=excluded.source_reservation_id,status=excluded.status,reserved_at=excluded.reserved_at,canceled_at=excluded.canceled_at,observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload""", (str(rid), sid, uid, status, first(item, "reserved_at", "created_at"), first(item, "canceled_at"), now(), run_id, dumps(payload)))
+                db.conn.execute("""INSERT INTO shift_reservations(source_reservation_id,source_shift_id,source_user_id,status,reserved_at,canceled_at,observed_at,sync_run_id,source_payload,shift_key,shift_core_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                  ON CONFLICT(source_shift_id,source_user_id) DO UPDATE SET source_reservation_id=excluded.source_reservation_id,status=excluded.status,reserved_at=excluded.reserved_at,canceled_at=excluded.canceled_at,observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload,shift_key=excluded.shift_key,shift_core_key=excluded.shift_core_key""", (str(rid), sid, uid, status, first(item, "reserved_at", "created_at"), first(item, "canceled_at"), now(), run_id, dumps(payload), reservation_shift_key, reservation_core_key))
             written += 1
         if complete and not dry_run:
             for sid, user_ids in observed.items():

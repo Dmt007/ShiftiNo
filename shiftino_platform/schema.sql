@@ -82,7 +82,11 @@ CREATE TABLE IF NOT EXISTS shifts (
   first_seen_at TEXT NOT NULL,
   last_seen_at TEXT NOT NULL,
   sync_run_id INTEGER REFERENCES sync_runs(id),
-  source_payload TEXT NOT NULL
+  source_payload TEXT NOT NULL,
+  location_code TEXT,
+  location_name TEXT,
+  shift_key TEXT,
+  shift_core_key TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_shifts_start ON shifts(start_at);
@@ -140,6 +144,8 @@ CREATE TABLE IF NOT EXISTS shift_reservations (
   observed_at TEXT NOT NULL,
   sync_run_id INTEGER REFERENCES sync_runs(id),
   source_payload TEXT NOT NULL,
+  shift_key TEXT,
+  shift_core_key TEXT,
   UNIQUE(source_shift_id, source_user_id)
 );
 
@@ -156,7 +162,9 @@ CREATE TABLE IF NOT EXISTS attendance_events (
   status TEXT,
   observed_at TEXT NOT NULL,
   sync_run_id INTEGER REFERENCES sync_runs(id),
-  source_payload TEXT NOT NULL
+  source_payload TEXT NOT NULL,
+  shift_key TEXT,
+  shift_core_key TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_attendance_user_time ON attendance_events(source_user_id, event_at);

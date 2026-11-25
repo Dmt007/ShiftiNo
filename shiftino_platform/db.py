@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
+from .keys import shift_core_key, shift_key
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB = ROOT / "data" / "shiftino.db"
 SCHEMA = Path(__file__).with_name("schema.sql")
@@ -62,6 +64,20 @@ class Database:
                 "created_at": "TEXT",
                 "updated_at": "TEXT",
             },
+            "shifts": {
+                "location_code": "TEXT",
+                "location_name": "TEXT",
+                "shift_key": "TEXT",
+                "shift_core_key": "TEXT",
+            },
+            "shift_reservations": {
+                "shift_key": "TEXT",
+                "shift_core_key": "TEXT",
+            },
+            "attendance_events": {
+                "shift_key": "TEXT",
+                "shift_core_key": "TEXT",
+            },
         }
         for table, columns in migrations.items():
             existing = {row[1] for row in self.conn.execute(f"PRAGMA table_info({table})")}
@@ -70,6 +86,36 @@ class Database:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
         stamp = now()
         self.conn.execute("UPDATE plans SET created_at=COALESCE(created_at,?), updated_at=COALESCE(updated_at,?)", (stamp, stamp))
+        for row in self.conn.execute("SELECT id,title,start_at,end_at,task_name,task_id,source_payload FROM shifts WHERE shift_key IS NULL OR shift_core_key IS NULL"):
+            try:
+                payload = json.loads(row[6] or "{}")
+                address = payload.get("location_address") or payload.get("address") or ""
+                task = row[4] or row[5] or ""
+                self.conn.execute("UPDATE shifts SET shift_key=?,shift_core_key=? WHERE id=?", (shift_key(row[1], row[2], row[3], address, task), shift_core_key(row[1], row[2], row[3], task), row[0]))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                continue
+        for row in self.conn.execute("SELECT id,source_shift_id,source_payload FROM attendance_events WHERE shift_key IS NULL OR shift_core_key IS NULL"):
+            try:
+                payload = json.loads(row[2] or "{}"); shift = payload.get("shift") or {}
+                source_shift_id = row[1] or shift.get("id") or payload.get("shift_id")
+                if source_shift_id:
+                    existing = self.conn.execute("SELECT shift_key,shift_core_key FROM shifts WHERE source_shift_id=?", (str(source_shift_id),)).fetchone()
+                    if existing and existing[0]:
+                        self.conn.execute("UPDATE attendance_events SET shift_key=?,shift_core_key=? WHERE id=?", (existing[0], existing[1], row[0])); continue
+                title = shift.get("title")
+                start = shift.get("start_date") or shift.get("start_at")
+                end = shift.get("end_date") or shift.get("end_at")
+                task = shift.get("task_name") or shift.get("task_id") or shift.get("task") or ""
+                address = shift.get("location_address") or shift.get("address") or ""
+                self.conn.execute("UPDATE attendance_events SET shift_key=?,shift_core_key=? WHERE id=?", (shift_key(title, start, end, address, task), shift_core_key(title, start, end, task), row[0]))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                continue
+        self.conn.execute("UPDATE attendance_events SET shift_key=(SELECT shift_key FROM shifts WHERE shifts.source_shift_id=attendance_events.source_shift_id),shift_core_key=(SELECT shift_core_key FROM shifts WHERE shifts.source_shift_id=attendance_events.source_shift_id) WHERE source_shift_id IS NOT NULL AND EXISTS (SELECT 1 FROM shifts WHERE shifts.source_shift_id=attendance_events.source_shift_id)")
+        self.conn.execute("UPDATE shift_reservations SET shift_key=(SELECT shift_key FROM shifts WHERE shifts.source_shift_id=shift_reservations.source_shift_id),shift_core_key=(SELECT shift_core_key FROM shifts WHERE shifts.source_shift_id=shift_reservations.source_shift_id) WHERE EXISTS (SELECT 1 FROM shifts WHERE shifts.source_shift_id=shift_reservations.source_shift_id)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_shifts_join_key ON shifts(shift_key)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_shifts_core_key ON shifts(shift_core_key)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_reservations_join_key ON shift_reservations(shift_key)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_attendance_join_key ON attendance_events(shift_key)")
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:

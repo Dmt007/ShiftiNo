@@ -100,7 +100,7 @@ class CdpClient:
     def _eval_once(self, expression: str) -> Any:
         try:
             tab = self._tab()
-            ws = websocket.create_connection(tab["webSocketDebuggerUrl"], timeout=180, suppress_origin=True)
+            ws = websocket.create_connection(tab["webSocketDebuggerUrl"], timeout=900, suppress_origin=True)
         except Exception as exc:
             raise SourceError(str(exc), "CDP_CONNECT_FAILED") from exc
         try:
@@ -143,17 +143,18 @@ class CdpClient:
 
     def _paged_expression(self, source_key: str, params: dict[str, Any]) -> str:
         path = "/admin/shifts" if source_key == "shifts" else "/admin/attendance"
-        preferred = "shifts" if source_key == "shifts" else "attendance"
+        preferred = "shifts" if source_key == "shifts" else "bookings"
         return f'''(async()=>{{
           const base={json.dumps(self.origin)}, params={json.dumps(params, ensure_ascii=False)}, out=[];
           const sleep=ms=>new Promise(r=>setTimeout(r,ms));
           const fetchText=async u=>{{let last;for(let attempt=0;attempt<6;attempt++){{try{{const r=await fetch(u,{{credentials:'same-origin',headers:{{'X-Requested-With':'XMLHttpRequest'}}}});if(r.status===429||r.status>=500){{last=Error('HTTP '+r.status);await sleep(Math.min(90000,2500*2**attempt+Math.random()*1000));continue}}if(!r.ok)throw Error('HTTP '+r.status+' '+u);return await r.text()}}catch(e){{last=e;if(attempt===3)throw e;await sleep(Math.min(90000,2500*2**attempt+Math.random()*1000))}}}}throw last}};
           const root=(p,key)=>{{const direct=p[key];if(direct&&Array.isArray(direct.data))return direct;for(const k of Object.keys(p)){{const v=p[k];if(v&&Array.isArray(v.data))return v}}return {{data:[],last_page:1}}}};
-          for(let page=1,last=1;page<=last;page++){{
+          let nextUrl=null, previousNext=null; const seenNext=new Set(); const seenRequests=new Set(); for(let page=1,last=1;page<=last || nextUrl;page++){{
             await sleep(1800);const u=new URL({json.dumps(path)},base);
             for(const [k,v] of Object.entries(params)) if(v!==null&&v!==undefined){{if(Array.isArray(v))u.searchParams.set(k,v.join(','));else u.searchParams.set(k,String(v))}}
-            u.searchParams.set('page',String(page));const text=await fetchText(u);const doc=new DOMParser().parseFromString(text,'text/html');
+            if(nextUrl) {{ const next = new URL(nextUrl, base); u.search = next.search; }} else u.searchParams.set('page',String(page)); if(seenRequests.has(u.toString()) || page>500) break; seenRequests.add(u.toString()); const text=await fetchText(u);const doc=new DOMParser().parseFromString(text,'text/html');
             const node=doc.querySelector('#app');if(!node)throw Error('Missing #app in '+u);const props=JSON.parse(node.getAttribute('data-page')).props;const rootData=root(props,{json.dumps(preferred)});last=rootData.last_page||1;
+            nextUrl=rootData.next_page_url||null; if(nextUrl && (seenNext.has(nextUrl) || nextUrl===previousNext)) nextUrl=null; if(nextUrl) {{ seenNext.add(nextUrl); previousNext=nextUrl; }}
             out.push({{page,last_page:last,data:rootData.data||[],props,raw_payload:props,request_url:u.toString(),request_params:params,source_complete:page>=last,payload_type:'inertia'}});
           }}return JSON.stringify(out)
         }})()'''

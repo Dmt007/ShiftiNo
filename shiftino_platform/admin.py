@@ -6,7 +6,9 @@ import json
 import os
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -26,7 +28,7 @@ aside{background:var(--nav);color:#dbe7f8;padding:24px 16px;position:sticky;top:
 def dashboard(db: Database) -> dict:
     metrics = db.rows("SELECT COUNT(*) total, COALESCE(SUM(booked_count),0) reserved, COALESCE(SUM(CASE WHEN is_active=1 THEN total_capacity-booked_count ELSE 0 END),0) open FROM shifts WHERE canceled_at IS NULL")[0]
     runs = db.rows("SELECT source_key,status,finished_at,rows_written,retry_count,error_message FROM sync_runs ORDER BY started_at DESC LIMIT 8")
-    latest = db.rows("SELECT date(s.start_at) work_date, s.task_name, CASE WHEN CAST(strftime('%H', s.start_at) AS INTEGER) BETWEEN 6 AND 8 THEN 'Shift 1 · Morning' WHEN CAST(strftime('%H', s.start_at) AS INTEGER) BETWEEN 15 AND 20 THEN 'Shift 2 · Evening' ELSE 'Other' END shift_name, SUM(s.booked_count) reserved, SUM(CASE WHEN s.is_active=1 THEN s.total_capacity-s.booked_count ELSE 0 END) open, COUNT(DISTINCT a.id) attendance_count FROM shifts s LEFT JOIN attendance_events a ON a.source_shift_id=s.source_shift_id WHERE s.canceled_at IS NULL GROUP BY date(s.start_at),s.task_name,shift_name ORDER BY work_date DESC LIMIT 18")
+    latest = db.rows("SELECT date(s.start_at) work_date, s.task_name, COALESCE(s.location_name,s.location_code,'—') location, CASE WHEN CAST(strftime('%H', s.start_at) AS INTEGER) BETWEEN 6 AND 8 THEN 'Shift 1 · Morning' WHEN CAST(strftime('%H', s.start_at) AS INTEGER) BETWEEN 15 AND 20 THEN 'Shift 2 · Evening' ELSE 'Other' END shift_name, SUM(s.booked_count) reserved, SUM(CASE WHEN s.is_active=1 THEN s.total_capacity-s.booked_count ELSE 0 END) open, SUM((SELECT COUNT(DISTINCT a.id) FROM attendance_events a WHERE (a.source_shift_id=s.source_shift_id OR a.shift_key=s.shift_key OR a.shift_core_key=s.shift_core_key) AND lower(COALESCE(json_extract(a.source_payload,'$.attendance_status'),a.status,'')) IN ('partial','in_progress','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل'))) attendance_count FROM shifts s WHERE s.canceled_at IS NULL GROUP BY date(s.start_at),s.task_name,location,shift_name ORDER BY work_date DESC LIMIT 18")
     issues = db.rows("SELECT severity,rule_code,entity_type,entity_key,created_at FROM data_quality_issues WHERE resolved_at IS NULL ORDER BY id DESC LIMIT 10")
     return {"metrics": metrics, "runs": runs, "latest": latest, "issues": issues}
 
@@ -36,7 +38,7 @@ def page(data: dict) -> str:
     def rows(items, cols):
         return ''.join('<tr>'+''.join(f'<td>{str(x.get(c, "â€”"))}</td>' for c in cols)+'</tr>' for x in items) or '<tr><td class=empty colspan="5">No data</td></tr>'
     css='''body{margin:0;background:#f5f7fb;color:#152238;font:14px Segoe UI,Arial}*{box-sizing:border-box}.shell{display:grid;grid-template-columns:230px 1fr;min-height:100vh}aside{background:#101d33;color:#dce6f5;padding:28px 18px}.brand{font-size:20px;font-weight:700;margin:0 10px 5px}.sub{color:#91a3be;font-size:12px;margin:0 10px 28px}nav a{display:block;color:#b9c8dc;text-decoration:none;padding:11px 12px;border-radius:9px;margin:3px 0}nav a:hover,nav a.active{background:#203557;color:white}main{padding:34px 42px;max-width:1450px}.top{display:flex;justify-content:space-between;margin-bottom:24px}h1{font-size:30px;letter-spacing:-.04em;margin:0 0 5px}.lead{color:#6c7a90;margin:0}.badge{background:#edf3ff;color:#285ab4;border:1px solid #c8d8f7;border-radius:99px;padding:7px 12px;height:max-content}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}.card,.panel{background:#fff;border:1px solid #e5eaf1;border-radius:13px;box-shadow:0 3px 12px #15223808}.card{padding:18px}.label{font-size:12px;color:#6c7a90}.value{font-size:29px;font-weight:700;margin-top:6px}.blue{color:#2f6fed}.green{color:#159a6b}.amber{color:#c77a16}.grid{display:grid;grid-template-columns:1.1fr .9fr;gap:16px;margin-bottom:16px}.panel{padding:19px;margin-bottom:16px}h2{font-size:15px;margin:0 0 15px}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{padding:10px;border-bottom:1px solid #e5eaf1;text-align:left}th{font-size:11px;color:#6c7a90;text-transform:uppercase;letter-spacing:.07em}.empty{text-align:center;color:#6c7a90;padding:22px}.links{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.links button{padding:9px 12px;border:1px solid #dce5f2;border-radius:8px;color:#2f5fc5;background:#fbfdff;cursor:pointer;font:inherit;font-size:12px}.links button:hover{background:#f0f5ff}.links a{padding:8px 11px;border:1px solid #e5eaf1;border-radius:8px;color:#285ab4;text-decoration:none}@media(max-width:680px){.shell{grid-template-columns:1fr}aside{padding:16px}nav{display:flex;overflow:auto}.sub{display:none}main{padding:22px}.cards{grid-template-columns:repeat(2,1fr)}.grid{grid-template-columns:1fr}}'''
-    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shiftino Data Control</title><style>{css}</style></head><body><div class="shell"><aside><div class="brand">SHIFTINO</div><p class="sub">Data operations console</p><nav><div class="nav-label">Workspace</div><a class="active" href="/">Overview</a><a href="/sync">Run sync</a><a href="/shifts">Shifts</a><a href="/attendance">Attendance</a><a href="/reservations">Reservations</a><a href="/users">Users</a><a href="/groups">Groups</a><div class="nav-label">System</div><a href="/sync-runs">Sync runs</a><a href="/issues">Quality issues</a><a href="/snapshots">Raw snapshots</a><a href="/history">Entity history</a><a href="/audit">Audit log</a></nav></aside><main><header class="top"><div><h1>Data control center</h1><p class="lead">Monitor synchronized Shiftino data, capacity, and data quality.</p></div><div class="badge">SQLite Â· read-only API</div></header><section class="panel" style="margin-bottom:18px"><h3>Run synchronization</h3><p class="lead">Start a sync now. Automatic sync runs once every 24 hours.</p><div class="links"><a href="/api/sync?source=all">Run all sources</a><a href="/api/sync?source=shifts">Shifts</a><a href="/api/sync?source=attendance">Attendance</a><a href="/api/sync?source=shift_reservations">Reservations</a><a href="/api/sync?source=user_groups">User groups</a></div></section><section class="cards"><div class="card"><div class="label">Stored shifts</div><div class="value blue">{m['total']}</div></div><div class="card"><div class="label">Active reservations</div><div class="value">{m['reserved']}</div></div><div class="card"><div class="label">Open active capacity</div><div class="value green">{m['open']}</div></div><div class="card"><div class="label">Open quality issues</div><div class="value amber">{len(data['issues'])}</div></div></section><div class="grid"><section class="panel"><h2>Latest capacity by work date</h2><div class="table-wrap"><table><tr><th>Date</th><th>Task</th><th>Shift</th><th>Reserved</th><th>Attendance</th><th>Open</th></tr>{rows(data['latest'],['work_date','task_name','shift_name','reserved','attendance_count','open'])}</table></div></section><section class="panel"><h2>Recent synchronization runs</h2><div class="table-wrap"><table><tr><th>Source</th><th>Status</th><th>Rows</th><th>Retries</th><th>Finished</th></tr>{rows(data['runs'],['source_key','status','rows_written','retry_count','finished_at'])}</table></div></section></div><section class="panel"><h2>Open data quality issues</h2><div class="table-wrap"><table><tr><th>Severity</th><th>Rule</th><th>Entity</th><th>Created</th></tr>{rows(data['issues'],['severity','rule_code','entity_key','created_at'])}</table></div><div class="links"><a href="/api/export/shifts.csv">Export shifts CSV</a><a href="/api/export/attendance.csv">Export attendance CSV</a><a href="/api/export/reservations.csv">Export reservations CSV</a><a href="/api/export/users.csv">Export users CSV</a><a href="/api/export/plans.csv">Export plans CSV</a></div></section></main></div></body></html>'''
+    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shiftino Data Control</title><style>{css}</style></head><body><div class="shell"><aside><div class="brand">SHIFTINO</div><p class="sub">Data operations console</p><nav><div class="nav-label">Workspace</div><a class="active" href="/">Overview</a><a href="/sync">Run sync</a><a href="/shifts">Shifts</a><a href="/attendance">Attendance</a><a href="/reservations">Reservations</a><a href="/users">Users</a><a href="/groups">Groups</a><div class="nav-label">System</div><a href="/sync-runs">Sync runs</a><a href="/issues">Quality issues</a><a href="/snapshots">Raw snapshots</a><a href="/history">Entity history</a><a href="/audit">Audit log</a></nav></aside><main><header class="top"><div><h1>Data control center</h1><p class="lead">Monitor synchronized Shiftino data, capacity, and data quality.</p></div><div class="badge">SQLite Â· read-only API</div></header><section class="panel" style="margin-bottom:18px"><h3>Run synchronization</h3><p class="lead">Start a sync now. Automatic sync runs once every 24 hours.</p><div class="links"><a href="/api/sync?source=all">Run all sources</a><a href="/api/sync?source=shifts">Shifts</a><a href="/api/sync?source=attendance">Attendance</a><a href="/api/sync?source=shift_reservations">Reservations</a><a href="/api/sync?source=user_groups">User groups</a></div></section><section class="cards"><div class="card"><div class="label">Stored shifts</div><div class="value blue">{m['total']}</div></div><div class="card"><div class="label">Active reservations</div><div class="value">{m['reserved']}</div></div><div class="card"><div class="label">Open active capacity</div><div class="value green">{m['open']}</div></div><div class="card"><div class="label">Open quality issues</div><div class="value amber">{len(data['issues'])}</div></div></section><div class="grid"><section class="panel"><h2>Latest capacity by work date</h2><div class="table-wrap"><table><tr><th>Date</th><th>Task</th><th>Location</th><th>Shift</th><th>Reserved</th><th>Attendance</th><th>Open</th></tr>{rows(data['latest'],['work_date','task_name','location','shift_name','reserved','attendance_count','open'])}</table></div></section><section class="panel"><h2>Recent synchronization runs</h2><div class="table-wrap"><table><tr><th>Source</th><th>Status</th><th>Rows</th><th>Retries</th><th>Finished</th></tr>{rows(data['runs'],['source_key','status','rows_written','retry_count','finished_at'])}</table></div></section></div><section class="panel"><h2>Open data quality issues</h2><div class="table-wrap"><table><tr><th>Severity</th><th>Rule</th><th>Entity</th><th>Created</th></tr>{rows(data['issues'],['severity','rule_code','entity_key','created_at'])}</table></div><div class="links"><a href="/api/export/daily-summary.xlsx">Download daily summary Excel</a><a href="/api/export/shifts.xlsx">Download shifts Excel</a><a href="/api/export/shifts.csv">Export shifts CSV</a><a href="/api/export/attendance.csv">Export attendance CSV</a><a href="/api/export/reservations.csv">Export reservations CSV</a><a href="/api/export/users.csv">Export users CSV</a><a href="/api/export/plans.csv">Export plans CSV</a></div></section></main></div></body></html>'''
 
 
 QUERIES = {
@@ -107,7 +109,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "unsupported_source"}, 400)
         def worker():
             client = CdpClient(retry_policy=RetryPolicy(attempts=4, base_delay=0.8))
-            params = {"date_from": datetime.now(timezone.utc).date().isoformat(), "dry_run": False}
+            today = datetime.now(timezone.utc).date()
+            params = {"date_from": (today - timedelta(days=7)).isoformat(), "date_to": (today + timedelta(days=14)).isoformat(), "dry_run": False}
             functions = {"shifts": sync_shifts, "attendance": sync_attendance, "shift_reservations": sync_reservations, "user_groups": sync_user_groups}
             result = sync_all(self.db, client, params) if source == "all" else functions[source](self.db, client, params)
             self.db.audit("manual_sync", self.client_address[0], self.path, {"source": source, "result": result})
@@ -124,15 +127,29 @@ class Handler(BaseHTTPRequestHandler):
             self.db.audit("view_dashboard", self.client_address[0], self.path, {})
             return self.send_body(page(dashboard(self.db)))
         if path == "/performance":
-            rows = self.db.rows("""SELECT u.source_user_id,u.name,u.mobile,u.employee_code,
+            date_from = query.get("date_from", [""])[0]
+            date_to = query.get("date_to", [""])[0]
+            conditions = []
+            args = []
+            if date_from:
+                conditions.append("date(s.start_at) >= date(?)"); args.append(date_from)
+            if date_to:
+                conditions.append("date(s.start_at) <= date(?)"); args.append(date_to)
+            date_clause = " AND " + " AND ".join(conditions) if conditions else ""
+            rows = self.db.rows(f"""SELECT u.source_user_id,u.name,u.mobile,u.employee_code,
                 COUNT(DISTINCT CASE WHEN r.status NOT IN ('canceled','cancelled') THEN r.id END) reserved_count,
                 COUNT(DISTINCT CASE WHEN r.status IN ('canceled','cancelled') THEN r.id END) canceled_count,
-                COUNT(DISTINCT CASE WHEN a.event_type='check_in' THEN a.id END) attended_count,
+                COUNT(DISTINCT CASE WHEN a.id IS NOT NULL AND lower(COALESCE(json_extract(a.source_payload,'$.attendance_status'),a.status,'')) IN ('partial','in_progress','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل') THEN r.id END) attended_count,
                 COUNT(DISTINCT CASE WHEN r.status NOT IN ('canceled','cancelled') AND a.id IS NULL THEN r.id END) absent_count
                 FROM users u LEFT JOIN shift_reservations r ON r.source_user_id=u.source_user_id
-                LEFT JOIN attendance_events a ON a.source_user_id=u.source_user_id AND a.source_shift_id=r.source_shift_id
-                GROUP BY u.source_user_id,u.name,u.mobile,u.employee_code ORDER BY reserved_count DESC""")
-            return self.table_page("People performance", rows)
+                LEFT JOIN shifts s ON s.source_shift_id=r.source_shift_id OR (r.source_shift_id IS NULL AND (s.shift_key=r.shift_key OR s.shift_core_key=r.shift_core_key))
+                LEFT JOIN attendance_events a ON a.source_user_id=r.source_user_id AND (a.source_shift_id=r.source_shift_id OR a.shift_key=COALESCE(r.shift_key,s.shift_key) OR a.shift_core_key=COALESCE(r.shift_core_key,s.shift_core_key))
+                WHERE 1=1 {date_clause}
+                GROUP BY u.source_user_id,u.name,u.mobile,u.employee_code ORDER BY reserved_count DESC""", args)
+            cols = ["source_user_id","name","mobile","employee_code","reserved_count","canceled_count","attended_count","absent_count"]
+            head = ''.join('<th>'+c.replace('_',' ').title()+'</th>' for c in cols)
+            body = ''.join('<tr>'+''.join('<td>'+str(row.get(c,'—'))+'</td>' for c in cols)+'</tr>' for row in rows) or '<tr><td class="empty">No performance data</td></tr>'
+            return self.send_body('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>People performance · Shiftino</title><style>'+STYLE+' .filters{display:flex;gap:10px;align-items:end;margin:16px 0}.filters label{font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:5px}.filters input{height:36px;border:1px solid var(--line);border-radius:8px;padding:0 8px}.filters button{height:36px;border:0;border-radius:8px;background:#3667e8;color:#fff;padding:0 14px}</style></head><body><div class="shell"><aside><div class="brand">SHIFTINO</div><p class="sub">Data operations console</p><nav><a href="/">Overview</a><a href="/plans">Daily plans</a><a class="active" href="/performance">Performance</a><a href="/shifts">Shifts</a><a href="/groups">Groups</a><a href="/sync-runs">Sync runs</a></nav></aside><main><div class="detail-head"><div><div class="eyebrow">People analytics</div><h2>People performance</h2><p>Reservations, cancellations, attendance and absences by person.</p></div><div class="count">'+str(len(rows))+' people</div></div><form class="filters"><label>From<input name="date_from" type="date" value="'+date_from+'"></label><label>To<input name="date_to" type="date" value="'+date_to+'"></label><button>Apply range</button></form><p><a href="/api/export/performance.xlsx">Download filtered Excel report</a></p><section class="panel"><div class="table-wrap"><table><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table></div></section></main></div></body></html>')
         if path == "/plans":
             return self.send_body('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Daily plans · Shiftino</title><style>'+STYLE+' .form{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}.form input,.form select{height:38px;border:1px solid var(--line);border-radius:8px;padding:0 9px}.form button{background:#3667e8;color:white;border:0;border-radius:8px;padding:0 16px}.hint{color:var(--muted);font-size:12px;margin:8px 0 18px}@media(max-width:800px){.form{grid-template-columns:1fr 1fr}}</style></head><body><div class="shell"><aside><div class="brand">SHIFTINO</div><p class="sub">Data operations console</p><nav><a href="/">Overview</a><a href="/sync">Run sync</a><a class="active" href="/plans">Daily plans</a><a href="/shifts">Shifts</a><a href="/attendance">Attendance</a><a href="/reservations">Reservations</a></nav></aside><main><div class="detail-head"><div><div class="eyebrow">Planning</div><h2>Daily plans</h2><p>Set target headcount by date, department, location and shift.</p></div></div><section class="panel"><form class="form" method="post" action="/plans"><input name="work_date" type="date" required><input name="department" placeholder="Department" required><input name="location_code" placeholder="Location" required><select name="shift_code"><option value="AM">Shift 1 · Morning</option><option value="PM">Shift 2 · Evening</option></select><input name="plan_value" type="number" min="0" placeholder="Plan" required><button>Save plan</button></form><p class="hint">Shift 1 is detected from starts at 06:00–08:59. Shift 2 is detected from starts at 15:00–20:59.</p></section><section class="panel"><h3>Saved plans</h3><div class="table-wrap"><table><tr><th>Date</th><th>Department</th><th>Location</th><th>Shift</th><th>Plan</th><th>Source</th></tr>'+''.join('<tr><td>'+str(r['work_date'])+'</td><td>'+str(r['department'])+'</td><td>'+str(r['location_code'])+'</td><td>'+('Shift 1 · Morning' if r['shift_code']=='AM' else 'Shift 2 · Evening')+'</td><td>'+str(r['plan_value'])+'</td><td>'+str(r['source'])+'</td></tr>' for r in self.db.rows('SELECT * FROM plans ORDER BY work_date DESC,department,location_code,shift_code'))+'</table></div></section></main></div></body></html>')
         if path == "/sync":
@@ -147,7 +164,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"error": "unsupported_source"}, 400)
             def worker():
                 client = CdpClient(retry_policy=RetryPolicy(attempts=4, base_delay=0.8))
-                params = {"date_from": datetime.now(timezone.utc).date().isoformat()}
+                today = datetime.now(timezone.utc).date()
+                params = {"date_from": (today - timedelta(days=7)).isoformat(), "date_to": (today + timedelta(days=14)).isoformat()}
                 sync_all(self.db, client, params) if source == "all" else functions[source](self.db, client, params)
             threading.Thread(target=worker, daemon=True).start()
             return self.send_body("<p>Sync started. <a href='/'>Return to dashboard</a></p>", 202)
@@ -184,10 +202,49 @@ class Handler(BaseHTTPRequestHandler):
             table = {"shifts": "shifts", "attendance": "attendance_events", "reservations": "shift_reservations", "users": "users", "plans": "plans"}.get(name)
             if not table:
                 return self.send_json({"error": "unsupported_export"}, 404)
-            rows = self.db.rows(f"SELECT * FROM {table} ORDER BY 1")
+            if table:
+                rows = self.db.rows(f"SELECT * FROM {table} ORDER BY 1")
             output = io.StringIO(); writer = csv.DictWriter(output, fieldnames=list(rows[0].keys()) if rows else ["empty"]); writer.writeheader(); writer.writerows(rows)
             self.db.audit("export_csv", self.client_address[0], self.path, {"table": table, "rows": len(rows), "query": query})
             return self.send_body("\ufeff" + output.getvalue(), content_type="text/csv; charset=utf-8")
+        if path.startswith("/api/export/") and path.endswith(".xlsx"):
+            name = path.rsplit("/", 1)[-1][:-5]
+            table = {"shifts": "shifts", "attendance": "attendance_events", "reservations": "shift_reservations", "users": "users", "plans": "plans"}.get(name)
+            if name == "performance":
+                date_from = query.get("date_from", [""])[0]; date_to = query.get("date_to", [""])[0]; conditions=[]; args=[]
+                if date_from: conditions.append("date(s.start_at)>=date(?)"); args.append(date_from)
+                if date_to: conditions.append("date(s.start_at)<=date(?)"); args.append(date_to)
+                clause = " AND " + " AND ".join(conditions) if conditions else ""
+                rows = self.db.rows(f"""SELECT u.source_user_id,u.name,u.mobile,u.employee_code,
+                    COUNT(DISTINCT CASE WHEN r.status NOT IN ('canceled','cancelled') THEN r.id END) reserved_count,
+                    COUNT(DISTINCT CASE WHEN r.status IN ('canceled','cancelled') THEN r.id END) canceled_count,
+                    COUNT(DISTINCT CASE WHEN a.id IS NOT NULL AND lower(COALESCE(json_extract(a.source_payload,'$.attendance_status'),a.status,'')) IN ('partial','in_progress','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل') THEN r.id END) attended_count,
+                    COUNT(DISTINCT CASE WHEN r.status NOT IN ('canceled','cancelled') AND a.id IS NULL THEN r.id END) absent_count
+                    FROM users u LEFT JOIN shift_reservations r ON r.source_user_id=u.source_user_id LEFT JOIN shifts s ON s.source_shift_id=r.source_shift_id OR (r.source_shift_id IS NULL AND (s.shift_key=r.shift_key OR s.shift_core_key=r.shift_core_key)) LEFT JOIN attendance_events a ON a.source_user_id=r.source_user_id AND (a.source_shift_id=r.source_shift_id OR a.shift_key=COALESCE(r.shift_key,s.shift_key) OR a.shift_core_key=COALESCE(r.shift_core_key,s.shift_core_key)) WHERE 1=1 {clause} GROUP BY u.source_user_id,u.name,u.mobile,u.employee_code ORDER BY reserved_count DESC""", args)
+                table = None
+            if name == "daily-summary":
+                rows = self.db.rows("SELECT date(s.start_at) work_date,s.task_name,COALESCE(s.location_name,s.location_code,'—') location,CASE WHEN CAST(strftime('%H',s.start_at) AS INTEGER) BETWEEN 6 AND 8 THEN 'Shift 1 · Morning' WHEN CAST(strftime('%H',s.start_at) AS INTEGER) BETWEEN 15 AND 20 THEN 'Shift 2 · Evening' ELSE 'Other' END shift_name,SUM(s.booked_count) reserved,SUM((SELECT COUNT(DISTINCT a.id) FROM attendance_events a WHERE (a.source_shift_id=s.source_shift_id OR a.shift_key=s.shift_key OR a.shift_core_key=s.shift_core_key) AND lower(COALESCE(json_extract(a.source_payload,'$.attendance_status'),a.status,'')) IN ('partial','in_progress','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل'))) attendance_count,SUM(CASE WHEN s.is_active=1 THEN s.total_capacity-s.booked_count ELSE 0 END) open FROM shifts s WHERE s.canceled_at IS NULL GROUP BY date(s.start_at),s.task_name,location,shift_name ORDER BY work_date DESC")
+                table = None
+            if not table:
+                if name not in {"performance", "daily-summary"}:
+                    return self.send_json({"error": "unsupported_export"}, 404)
+            if table:
+                rows = self.db.rows(f"SELECT * FROM {table} ORDER BY 1")
+            workbook = Workbook(); sheet = workbook.active; sheet.title = name[:31]
+            headers = list(rows[0].keys()) if rows else ["empty"]
+            sheet.append(headers)
+            for cell in sheet[1]:
+                cell.font = Font(bold=True, color="FFFFFF")
+                cell.fill = PatternFill("solid", fgColor="1F4E78")
+            for row in rows:
+                sheet.append([row.get(header) for header in headers])
+            sheet.freeze_panes = "A2"
+            for column in sheet.columns:
+                width = min(45, max(12, max(len(str(cell.value or "")) for cell in column) + 2))
+                sheet.column_dimensions[column[0].column_letter].width = width
+            buffer = io.BytesIO(); workbook.save(buffer)
+            self.db.audit("export_xlsx", self.client_address[0], self.path, {"table": table or name, "rows": len(rows)})
+            self.send_response(200); self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"); self.send_header("Content-Disposition", f"attachment; filename={name}.xlsx"); self.send_header("Content-Length", str(len(buffer.getvalue()))); self.end_headers(); self.wfile.write(buffer.getvalue()); return
         return self.send_json({"error": "not_found"}, 404)
 
 
@@ -204,6 +261,13 @@ def serve(db: Database, host: str = "127.0.0.1", port: int = 8787) -> None:
     threading.Thread(target=daily_sync, daemon=True).start()
     print(f"Shiftino admin panel: http://{host}:{port}")
     ThreadingHTTPServer((host, port), Handler).serve_forever()
+
+
+
+
+
+
+
 
 
 

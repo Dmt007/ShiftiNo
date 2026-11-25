@@ -21,11 +21,11 @@ DEFAULT_INTERVALS = {
 def default_params(source: str, today: date | None = None) -> dict[str, Any]:
     today = today or date.today()
     if source == "shifts":
-        return {"date_from": today.isoformat(), "date_to": (today + timedelta(days=14)).isoformat()}
+        return {"date_from": (today - timedelta(days=7)).isoformat(), "date_to": (today + timedelta(days=14)).isoformat()}
     if source == "attendance":
-        return {"date_from": (today - timedelta(days=1)).isoformat(), "date_to": today.isoformat()}
+        return {"date_from": (today - timedelta(days=7)).isoformat(), "date_to": today.isoformat()}
     if source == "shift_reservations":
-        return {"date_from": today.isoformat(), "date_to": (today + timedelta(days=7)).isoformat()}
+        return {"date_from": (today - timedelta(days=7)).isoformat(), "date_to": (today + timedelta(days=7)).isoformat()}
     return {}
 
 
