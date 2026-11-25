@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import time
+from datetime import date, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from .db import Database
+from .jobs import sync_all, sync_attendance, sync_reservations, sync_shifts, sync_user_groups
+
+
+TEHRAN = ZoneInfo("Asia/Tehran")
+DEFAULT_INTERVALS = {
+    "shifts": 15 * 60,
+    "attendance": 5 * 60,
+    "shift_reservations": 10 * 60,
+    "user_groups": 30 * 60,
+}
+
+
+def default_params(source: str, today: date | None = None) -> dict[str, Any]:
+    today = today or date.today()
+    if source == "shifts":
+        return {"date_from": today.isoformat(), "date_to": (today + timedelta(days=14)).isoformat()}
+    if source == "attendance":
+        return {"date_from": (today - timedelta(days=1)).isoformat(), "date_to": today.isoformat()}
+    if source == "shift_reservations":
+        return {"date_from": today.isoformat(), "date_to": (today + timedelta(days=7)).isoformat()}
+    return {}
+
+
+def run_once(db: Database, client: Any, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    params = dict(params or {})
+    result: list[dict[str, Any]] = []
+    for source, function in (
+        ("shifts", sync_shifts),
+        ("user_groups", sync_user_groups),
+        ("shift_reservations", sync_reservations),
+        ("attendance", sync_attendance),
+    ):
+        source_params = {**default_params(source), **params}
+        result.append(function(db, client, source_params))
+    return result
+
+
+def run_scheduler(
+    db: Database,
+    client: Any,
+    once: bool = False,
+    sleep_seconds: int = 30,
+    params: dict[str, Any] | None = None,
+    max_cycles: int | None = None,
+) -> None:
+    if once:
+        run_once(db, client, params)
+        return
+    last_run: dict[str, float] = {key: 0.0 for key in DEFAULT_INTERVALS}
+    cycles = 0
+    while max_cycles is None or cycles < max_cycles:
+        now = time.monotonic()
+        for source, interval in DEFAULT_INTERVALS.items():
+            if now - last_run[source] < interval:
+                continue
+            source_params = {**default_params(source), **(params or {})}
+            function = {
+                "shifts": sync_shifts,
+                "user_groups": sync_user_groups,
+                "shift_reservations": sync_reservations,
+                "attendance": sync_attendance,
+            }[source]
+            function(db, client, source_params)
+            last_run[source] = time.monotonic()
+        cycles += 1
+        time.sleep(max(1, sleep_seconds))

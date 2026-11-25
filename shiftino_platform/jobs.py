@@ -1,0 +1,385 @@
+from __future__ import annotations
+
+import hashlib
+import os
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+from .db import Database, dumps, now
+from .sources import SourceError, flatten_pages
+
+
+def first(item: dict[str, Any], *names: str, default: Any = None) -> Any:
+    for name in names:
+        if name in item and item[name] is not None:
+            return item[name]
+    return default
+
+
+def truth(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return int(value.lower() in {"1", "true", "yes", "active", "فعال"})
+    return int(bool(value))
+
+
+def parse_datetime(value: Any) -> datetime | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    text = str(value).strip().replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def stable_id(prefix: str, values: list[Any]) -> str:
+    raw = "|".join("" if value is None else str(value) for value in values)
+    return f"{prefix}:{hashlib.sha256(raw.encode('utf-8')).hexdigest()}"
+
+
+def require(item: dict[str, Any], key: str, value: Any, db: Database, run_id: int, entity: str) -> bool:
+    if value in (None, ""):
+        db.issue(run_id, "blocking", f"{entity.upper()}_MISSING_{key.upper()}", entity, str(first(item, "id", "uuid", "code", default="")), item)
+        return False
+    return True
+
+
+def start_run(db: Database, source: str, batch_id: str | None, params: dict[str, Any]) -> tuple[int, str]:
+    run_id = db.create_run(source, batch_id or str(uuid.uuid4()), params.get("date_from"), params.get("date_to"))
+    owner = f"{os.getpid()}:{run_id}:{uuid.uuid4().hex[:8]}"
+    lock_key = f"{source}:{params.get('date_from','')}:{params.get('date_to','')}"
+    if not db.acquire_lock(lock_key, source, owner):
+        db.finish_run(run_id, "failed", 0, 0, 0, "An overlapping run is already active", "RUN_ALREADY_ACTIVE")
+        raise SourceError(f"An overlapping run is already active for {source}", "RUN_ALREADY_ACTIVE")
+    return run_id, owner
+
+
+def load_pages(db: Database, run_id: int, source: str, client: Any, params: dict[str, Any]) -> tuple[list[dict[str, Any]], int, int | None, bool]:
+    pages = client.pages(source, params)
+    last_snapshot = None
+    retry_count = 0
+    complete = bool(pages)
+    for page in pages:
+        if not isinstance(page, dict):
+            page = {"data": page}
+        retry_count = max(retry_count, int(page.get("retry_count", 0) or 0))
+        last_snapshot = db.snapshot(
+            run_id,
+            source,
+            str(page.get("request_url", f"fixture://{source}")),
+            page.get("request_params", params),
+            page.get("page"),
+            page.get("raw_payload", page),
+            str(page.get("payload_type", "json")),
+            bool(page.get("source_complete", False)),
+        )
+        complete = complete and bool(page.get("source_complete", False))
+    db.conn.commit()
+    return pages, retry_count, last_snapshot, complete
+
+
+def finish(
+    db: Database,
+    run_id: int,
+    owner: str,
+    lock_key: str,
+    source: str,
+    pages: list[Any],
+    rows: list[Any],
+    written: int,
+    error: str | None = None,
+    error_code: str | None = None,
+    retry_count: int = 0,
+    last_snapshot_id: int | None = None,
+) -> dict[str, Any]:
+    blocking = int(db.scalar("SELECT COUNT(*) FROM data_quality_issues WHERE sync_run_id=? AND severity='blocking'", (run_id,)) or 0)
+    status = "failed" if error else ("partial" if blocking else "succeeded")
+    db.finish_run(run_id, status, len(pages), len(rows), written, error, error_code, retry_count, last_snapshot_id if status == "succeeded" else None)
+    db.release_lock(lock_key, owner)
+    return {"run_id": run_id, "source": source, "status": status, "pages": len(pages), "rows_read": len(rows), "rows_written": written, "blocking_issues": blocking, "retry_count": retry_count}
+
+
+def run_job(
+    db: Database,
+    source: str,
+    client: Any,
+    params: dict[str, Any] | None,
+    batch_id: str | None,
+    processor: Callable[[Database, int, list[Any], bool, bool], int],
+) -> dict[str, Any]:
+    params = dict(params or {})
+    dry_run = bool(params.get("dry_run", False))
+    try:
+        run_id, owner = start_run(db, source, batch_id, params)
+    except SourceError as exc:
+        return {"source": source, "status": "failed", "error_code": exc.code, "error": str(exc)}
+    lock_key = f"{source}:{params.get('date_from','')}:{params.get('date_to','')}"
+    pages: list[dict[str, Any]] = []
+    rows: list[Any] = []
+    retry_count = 0
+    last_snapshot_id = None
+    complete = False
+    try:
+        source_params = {key: value for key, value in params.items() if key not in {"dry_run", "batch_id"}}
+        pages, retry_count, last_snapshot_id, complete = load_pages(db, run_id, source, client, source_params)
+        rows = flatten_pages(pages)
+        written = processor(db, run_id, rows, complete, dry_run)
+        db.conn.commit()
+        return finish(db, run_id, owner, lock_key, source, pages, rows, written, retry_count=retry_count, last_snapshot_id=last_snapshot_id)
+    except SourceError as exc:
+        db.conn.rollback()
+        db.issue(run_id, "blocking", exc.code, source, None, {"error": str(exc)})
+        db.conn.commit()
+        return finish(db, run_id, owner, lock_key, source, pages, rows, 0, str(exc), exc.code, retry_count, last_snapshot_id)
+    except Exception as exc:
+        db.conn.rollback()
+        db.issue(run_id, "blocking", "JOB_FAILED", source, None, {"error": str(exc)})
+        db.conn.commit()
+        return finish(db, run_id, owner, lock_key, source, pages, rows, 0, str(exc), "JOB_FAILED", retry_count, last_snapshot_id)
+
+
+def _write_history(db: Database, entity_type: str, key: str, payload: Any, run_id: int, dry_run: bool) -> None:
+    if not dry_run:
+        db.record_history(entity_type, key, payload, run_id)
+
+
+def _parse_capacity(item: dict[str, Any], db: Database, run_id: int, sid: str) -> tuple[int, int] | None:
+    try:
+        capacity = int(first(item, "total_capacity", "capacity", default=0) or 0)
+        booked = int(first(item, "booked_count", "booked", "reserved", default=0) or 0)
+    except (TypeError, ValueError):
+        db.issue(run_id, "blocking", "SHIFT_CAPACITY_NOT_INTEGER", "shift", sid, item)
+        return None
+    if capacity < 0 or booked < 0 or booked > capacity:
+        db.issue(run_id, "blocking", "SHIFT_CAPACITY_INVALID", "shift", sid, {"capacity": capacity, "booked": booked})
+        return None
+    return capacity, booked
+
+
+def sync_shifts(db: Database, client: Any, params: dict[str, Any] | None = None, batch_id: str | None = None) -> dict[str, Any]:
+    def process(db: Database, run_id: int, rows: list[Any], complete: bool, dry_run: bool) -> int:
+        unique: dict[str, dict[str, Any]] = {}
+        for item in rows:
+            if isinstance(item, dict):
+                sid = first(item, "id", "uuid", "shift_id")
+                if sid is not None:
+                    unique[str(sid)] = item
+        written = 0
+        for sid, item in unique.items():
+            start = first(item, "start_date", "start", "start_at")
+            end = first(item, "end_date", "end", "end_at")
+            title = first(item, "title", default="")
+            if not (require(item, "id", sid, db, run_id, "shift") and require(item, "start", start, db, run_id, "shift") and require(item, "end", end, db, run_id, "shift") and require(item, "title", title, db, run_id, "shift")):
+                continue
+            start_dt, end_dt = parse_datetime(start), parse_datetime(end)
+            if not start_dt or not end_dt:
+                db.issue(run_id, "blocking", "SHIFT_TIME_INVALID", "shift", sid, {"start": start, "end": end})
+                continue
+            if end_dt <= start_dt:
+                db.issue(run_id, "blocking", "SHIFT_TIME_ORDER_INVALID", "shift", sid, {"start": start, "end": end})
+                continue
+            parsed = _parse_capacity(item, db, run_id, sid)
+            if parsed is None:
+                continue
+            capacity, booked = parsed
+            active = truth(first(item, "is_active", "active", default=False)) or 0
+            canceled = first(item, "canceled_at", "canceled")
+            if active and canceled:
+                db.issue(run_id, "warning", "SHIFT_ACTIVE_AND_CANCELED", "shift", sid, item)
+            payload = dict(item)
+            _write_history(db, "shift", sid, payload, run_id, dry_run)
+            if not dry_run:
+                stamp = now()
+                db.conn.execute(
+                    """INSERT INTO shifts(source_shift_id,task_id,task_name,title,start_at,end_at,total_capacity,booked_count,is_active,canceled_at,first_seen_at,last_seen_at,sync_run_id,source_payload)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(source_shift_id) DO UPDATE SET task_id=excluded.task_id,task_name=excluded.task_name,title=excluded.title,start_at=excluded.start_at,end_at=excluded.end_at,total_capacity=excluded.total_capacity,booked_count=excluded.booked_count,is_active=excluded.is_active,canceled_at=excluded.canceled_at,last_seen_at=excluded.last_seen_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload""",
+                    (sid, first(item, "task_id"), first(item, "task_name", "task"), str(title), str(start), str(end), capacity, booked, active, canceled, stamp, stamp, run_id, dumps(item)),
+                )
+            written += 1
+        return written
+
+    return run_job(db, "shifts", client, params, batch_id, process)
+
+
+def sync_user_groups(db: Database, client: Any, params: dict[str, Any] | None = None, batch_id: str | None = None) -> dict[str, Any]:
+    def process(db: Database, run_id: int, rows: list[Any], complete: bool, dry_run: bool) -> int:
+        groups: dict[str, tuple[dict[str, Any], list[dict[str, Any]]]] = {}
+        directory: dict[str, dict[str, Any]] = {}
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            if "__users_directory" in item:
+                for user in item["__users_directory"] or []:
+                    if isinstance(user, dict):
+                        key = first(user, "id", "user_id", "source_user_id", "mobile")
+                        if key is not None:
+                            directory[str(key)] = user
+                continue
+            group = first(item, "group", default=item)
+            if not isinstance(group, dict):
+                continue
+            gid = first(group, "id", "group_id")
+            if gid is None:
+                db.issue(run_id, "blocking", "USER_GROUP_MISSING_ID", "user_group", None, item)
+                continue
+            members = first(item, "members", "assignedUsers", "users", default=[])
+            groups[str(gid)] = (group, [m for m in members if isinstance(m, dict)])
+        written = 0
+        observed: dict[str, set[str]] = {}
+        for gid, (group, members) in groups.items():
+            name = first(group, "name", default="")
+            if not require(group, "name", name, db, run_id, "user_group"):
+                continue
+            group_payload = dict(group)
+            _write_history(db, "user_group", gid, group_payload, run_id, dry_run)
+            if not dry_run:
+                stamp = now()
+                db.conn.execute("""INSERT INTO user_groups(source_group_id,name,is_active,first_seen_at,last_seen_at,sync_run_id,source_payload) VALUES(?,?,?,?,?,?,?)
+                  ON CONFLICT(source_group_id) DO UPDATE SET name=excluded.name,is_active=excluded.is_active,last_seen_at=excluded.last_seen_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload""", (gid, str(name), truth(first(group, "is_active", "active", default=True)) or 0, stamp, stamp, run_id, dumps(group_payload)))
+            observed[gid] = set()
+            for raw_user in members:
+                user = dict(raw_user)
+                directory_user = directory.get(str(first(user, "id", "user_id", "source_user_id", "mobile")), {})
+                merged = {**directory_user, **user}
+                uid = first(merged, "id", "user_id", "source_user_id", "mobile")
+                if uid is None:
+                    db.issue(run_id, "warning", "USER_ID_MISSING", "user_group_member", gid, user)
+                    continue
+                uid = str(uid)
+                observed[gid].add(uid)
+                _write_history(db, "user", uid, merged, run_id, dry_run)
+                _write_history(db, "membership", f"{gid}:{uid}", {"group_id": gid, "user_id": uid, **merged}, run_id, dry_run)
+                if not dry_run:
+                    stamp = now()
+                    db.conn.execute("""INSERT INTO users(source_user_id,name,mobile,employee_code,gender,is_active,first_seen_at,last_seen_at,sync_run_id,source_payload) VALUES(?,?,?,?,?,?,?,?,?,?)
+                      ON CONFLICT(source_user_id) DO UPDATE SET name=excluded.name,mobile=excluded.mobile,employee_code=excluded.employee_code,gender=excluded.gender,is_active=excluded.is_active,last_seen_at=excluded.last_seen_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload""", (uid, first(merged, "name"), first(merged, "mobile", "phone"), first(merged, "employee_code"), first(merged, "gender", "gender_label"), truth(first(merged, "is_active", "active")), stamp, stamp, run_id, dumps(merged)))
+                    db.conn.execute("""INSERT INTO user_group_memberships(source_group_id,source_user_id,assigned_at,is_current,observed_at,sync_run_id) VALUES(?,?,?,?,?,?)
+                      ON CONFLICT(source_group_id,source_user_id) DO UPDATE SET is_current=1,removed_at=NULL,observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id""", (gid, uid, first(merged, "assigned_at", "added_at"), 1, stamp, run_id))
+                written += 1
+        if complete and not dry_run:
+            for gid, user_ids in observed.items():
+                current = db.rows("SELECT source_user_id FROM user_group_memberships WHERE source_group_id=? AND is_current=1", (gid,))
+                for row in current:
+                    if row["source_user_id"] not in user_ids:
+                        db.conn.execute("UPDATE user_group_memberships SET is_current=0,removed_at=?,observed_at=?,sync_run_id=? WHERE source_group_id=? AND source_user_id=?", (now(), now(), run_id, gid, row["source_user_id"]))
+        return written
+
+    return run_job(db, "user_groups", client, params, batch_id, process)
+
+
+def sync_attendance(db: Database, client: Any, params: dict[str, Any] | None = None, batch_id: str | None = None) -> dict[str, Any]:
+    def process(db: Database, run_id: int, rows: list[Any], complete: bool, dry_run: bool) -> int:
+        written = 0
+        for item in rows:
+            if not isinstance(item, dict):
+                db.issue(run_id, "blocking", "ATTENDANCE_NOT_OBJECT", "attendance", None, {"value": item})
+                continue
+            uid = first(item, "user_id", "source_user_id", "employee_id", "user", default="")
+            shift_id = first(item, "shift_id", "source_shift_id")
+            event_type = str(first(item, "event_type", "type", "action", default="")).lower()
+            event_at = first(item, "event_at", "timestamp", "created_at", "time")
+            if not event_at and first(item, "checked_in_at"):
+                event_type, event_at = "check_in", first(item, "checked_in_at")
+            elif not event_at and first(item, "checked_out_at"):
+                event_type, event_at = "check_out", first(item, "checked_out_at")
+            if not event_type:
+                event_type = "unknown"
+            if not (require(item, "user_id", uid, db, run_id, "attendance") and require(item, "event_at", event_at, db, run_id, "attendance")):
+                continue
+            if not parse_datetime(event_at):
+                db.issue(run_id, "blocking", "ATTENDANCE_TIME_INVALID", "attendance", str(uid), item)
+                continue
+            if event_type not in {"check_in", "check_out"}:
+                db.issue(run_id, "warning", "ATTENDANCE_EVENT_TYPE_UNKNOWN", "attendance", str(uid), {"event_type": event_type, "payload": item})
+            if db.scalar("SELECT COUNT(*) FROM users WHERE source_user_id=?", (str(uid),)) == 0:
+                db.issue(run_id, "warning", "ATTENDANCE_USER_NOT_FOUND", "attendance", str(uid), item)
+            if shift_id and db.scalar("SELECT COUNT(*) FROM shifts WHERE source_shift_id=?", (str(shift_id),)) == 0:
+                db.issue(run_id, "warning", "ATTENDANCE_SHIFT_NOT_FOUND", "attendance", str(shift_id), item)
+            eid = first(item, "id", "event_id", "attendance_id") or stable_id("attendance", [uid, shift_id, event_type, event_at])
+            _write_history(db, "attendance", str(eid), item, run_id, dry_run)
+            if not dry_run:
+                db.conn.execute("""INSERT INTO attendance_events(source_event_id,source_user_id,source_shift_id,event_type,event_at,status,observed_at,sync_run_id,source_payload) VALUES(?,?,?,?,?,?,?,?,?)
+                  ON CONFLICT(source_event_id) DO UPDATE SET source_user_id=excluded.source_user_id,source_shift_id=excluded.source_shift_id,event_type=excluded.event_type,event_at=excluded.event_at,status=excluded.status,observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload""", (str(eid), str(uid), str(shift_id) if shift_id else None, event_type, str(event_at), first(item, "status"), now(), run_id, dumps(item)))
+            written += 1
+        return written
+
+    return run_job(db, "attendance", client, params, batch_id, process)
+
+
+def sync_reservations(db: Database, client: Any, params: dict[str, Any] | None = None, batch_id: str | None = None) -> dict[str, Any]:
+    params = dict(params or {})
+    if not params.get("shift_ids"):
+        where, args = ["canceled_at IS NULL"], []
+        if params.get("date_from"):
+            where.append("date(start_at) >= date(?)"); args.append(params["date_from"])
+        if params.get("date_to"):
+            where.append("date(start_at) <= date(?)"); args.append(params["date_to"])
+        params["shift_ids"] = [row["source_shift_id"] for row in db.rows(f"SELECT source_shift_id FROM shifts WHERE {' AND '.join(where)} ORDER BY start_at", args)]
+
+    def process(db: Database, run_id: int, rows: list[Any], complete: bool, dry_run: bool) -> int:
+        observed: dict[str, set[str]] = {str(sid): set() for sid in params.get("shift_ids", [])}
+        written = 0
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            sid = first(item, "shift_id", "source_shift_id")
+            uid = first(item, "user_id", "source_user_id", "employee_id", "user")
+            if not (require(item, "shift_id", sid, db, run_id, "reservation") and require(item, "user_id", uid, db, run_id, "reservation")):
+                continue
+            sid, uid = str(sid), str(uid)
+            user_payload = item.get("user") if isinstance(item.get("user"), dict) else {}
+            if not dry_run and user_payload:
+                stamp = now()
+                db.conn.execute("""INSERT INTO users(source_user_id,name,mobile,employee_code,gender,is_active,first_seen_at,last_seen_at,sync_run_id,source_payload)
+                    VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_user_id) DO UPDATE SET
+                    name=COALESCE(excluded.name,users.name),mobile=COALESCE(excluded.mobile,users.mobile),employee_code=COALESCE(excluded.employee_code,users.employee_code),gender=COALESCE(excluded.gender,users.gender),last_seen_at=excluded.last_seen_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload""",
+                    (uid, first(user_payload, "name"), first(user_payload, "mobile", "phone"), first(user_payload, "employee_code", "personnel_code"), first(user_payload, "gender"), truth(first(user_payload, "is_active", "active")), stamp, stamp, run_id, dumps(user_payload)))
+            observed.setdefault(sid, set()).add(uid)
+            if db.scalar("SELECT COUNT(*) FROM shifts WHERE source_shift_id=?", (sid,)) == 0:
+                db.issue(run_id, "warning", "RESERVATION_SHIFT_NOT_FOUND", "reservation", sid, item)
+            if db.scalar("SELECT COUNT(*) FROM users WHERE source_user_id=?", (uid,)) == 0:
+                db.issue(run_id, "warning", "RESERVATION_USER_NOT_FOUND", "reservation", uid, item)
+            rid = first(item, "id", "reservation_id", "source_reservation_id") or stable_id("reservation", [sid, uid])
+            status = str(first(item, "status", default="reserved"))
+            payload = dict(item)
+            _write_history(db, "reservation", f"{sid}:{uid}", payload, run_id, dry_run)
+            if not dry_run:
+                db.conn.execute("""INSERT INTO shift_reservations(source_reservation_id,source_shift_id,source_user_id,status,reserved_at,canceled_at,observed_at,sync_run_id,source_payload) VALUES(?,?,?,?,?,?,?,?,?)
+                  ON CONFLICT(source_shift_id,source_user_id) DO UPDATE SET source_reservation_id=excluded.source_reservation_id,status=excluded.status,reserved_at=excluded.reserved_at,canceled_at=excluded.canceled_at,observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload""", (str(rid), sid, uid, status, first(item, "reserved_at", "created_at"), first(item, "canceled_at"), now(), run_id, dumps(payload)))
+            written += 1
+        if complete and not dry_run:
+            for sid, user_ids in observed.items():
+                current = db.rows("SELECT source_user_id FROM shift_reservations WHERE source_shift_id=? AND status NOT IN ('canceled','cancelled')", (sid,))
+                for row in current:
+                    if row["source_user_id"] not in user_ids:
+                        db.conn.execute("UPDATE shift_reservations SET status='canceled',canceled_at=?,observed_at=?,sync_run_id=? WHERE source_shift_id=? AND source_user_id=?", (now(), now(), run_id, sid, row["source_user_id"]))
+        for sid in params.get("shift_ids", []):
+            expected = db.scalar("SELECT booked_count FROM shifts WHERE source_shift_id=?", (str(sid),))
+            if expected is None:
+                continue
+            actual = len(observed.get(str(sid), set()))
+            if actual != int(expected):
+                details = {"shift_id": str(sid), "booked_count": int(expected), "reservation_rows": actual}
+                db.issue(run_id, "blocking", "RESERVATION_COUNT_MISMATCH", "shift", str(sid), details)
+                db.issue(run_id, "warning", "RESERVATION_COUNT_MISMATCH_RUN", "sync_run", str(run_id), details)
+        return written
+
+    return run_job(db, "shift_reservations", client, params, batch_id, process)
+
+
+def sync_all(db: Database, client: Any, params: dict[str, Any] | None = None, batch_id: str | None = None) -> list[dict[str, Any]]:
+    batch = batch_id or str(uuid.uuid4())
+    params = dict(params or {})
+    return [
+        sync_shifts(db, client, params, batch),
+        sync_user_groups(db, client, params, batch),
+        sync_reservations(db, client, params, batch),
+        sync_attendance(db, client, params, batch),
+    ]

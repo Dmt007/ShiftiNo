@@ -1,0 +1,193 @@
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS sync_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  batch_id TEXT,
+  source_key TEXT NOT NULL,
+  requested_from TEXT,
+  requested_to TEXT,
+  status TEXT NOT NULL CHECK (status IN ('queued','running','succeeded','partial','failed')),
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  pages_read INTEGER NOT NULL DEFAULT 0,
+  rows_read INTEGER NOT NULL DEFAULT 0,
+  rows_written INTEGER NOT NULL DEFAULT 0,
+  last_successful_snapshot_id INTEGER,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  error_code TEXT,
+  error_message TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_sync_runs_source_started ON sync_runs(source_key, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sync_runs_batch ON sync_runs(batch_id);
+
+CREATE TABLE IF NOT EXISTS raw_source_snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sync_run_id INTEGER NOT NULL REFERENCES sync_runs(id),
+  source_key TEXT NOT NULL,
+  request_url TEXT NOT NULL,
+  request_params TEXT NOT NULL DEFAULT '{}',
+  captured_at TEXT NOT NULL,
+  page_number INTEGER,
+  payload_type TEXT NOT NULL DEFAULT 'json',
+  payload_json TEXT NOT NULL,
+  payload_sha256 TEXT NOT NULL,
+  is_complete INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_raw_snapshots_run ON raw_source_snapshots(sync_run_id);
+CREATE INDEX IF NOT EXISTS idx_raw_snapshots_source_time ON raw_source_snapshots(source_key, captured_at DESC);
+
+CREATE TABLE IF NOT EXISTS data_quality_issues (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sync_run_id INTEGER REFERENCES sync_runs(id),
+  severity TEXT NOT NULL CHECK (severity IN ('info','warning','blocking')),
+  rule_code TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_key TEXT,
+  details_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_quality_open ON data_quality_issues(resolved_at, severity);
+CREATE INDEX IF NOT EXISTS idx_quality_run ON data_quality_issues(sync_run_id);
+
+CREATE TABLE IF NOT EXISTS entity_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  entity_type TEXT NOT NULL,
+  entity_key TEXT NOT NULL,
+  sync_run_id INTEGER REFERENCES sync_runs(id),
+  valid_from TEXT NOT NULL,
+  valid_to TEXT,
+  payload_json TEXT NOT NULL,
+  payload_sha256 TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_entity_history_lookup ON entity_history(entity_type, entity_key, valid_from DESC);
+CREATE INDEX IF NOT EXISTS idx_entity_history_current ON entity_history(entity_type, entity_key, valid_to);
+
+CREATE TABLE IF NOT EXISTS shifts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_shift_id TEXT NOT NULL UNIQUE,
+  task_id TEXT,
+  task_name TEXT,
+  title TEXT NOT NULL,
+  start_at TEXT NOT NULL,
+  end_at TEXT NOT NULL,
+  total_capacity INTEGER NOT NULL CHECK (total_capacity >= 0),
+  booked_count INTEGER NOT NULL DEFAULT 0 CHECK (booked_count >= 0),
+  is_active INTEGER NOT NULL DEFAULT 0,
+  canceled_at TEXT,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  sync_run_id INTEGER REFERENCES sync_runs(id),
+  source_payload TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_shifts_start ON shifts(start_at);
+CREATE INDEX IF NOT EXISTS idx_shifts_task_start ON shifts(task_name, start_at);
+
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_user_id TEXT NOT NULL UNIQUE,
+  name TEXT,
+  mobile TEXT,
+  employee_code TEXT,
+  gender TEXT,
+  is_active INTEGER,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  sync_run_id INTEGER REFERENCES sync_runs(id),
+  source_payload TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_name ON users(name);
+
+CREATE TABLE IF NOT EXISTS user_groups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_group_id TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 0,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  sync_run_id INTEGER REFERENCES sync_runs(id),
+  source_payload TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_group_memberships (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_group_id TEXT NOT NULL,
+  source_user_id TEXT NOT NULL,
+  assigned_at TEXT,
+  removed_at TEXT,
+  is_current INTEGER NOT NULL DEFAULT 1,
+  observed_at TEXT NOT NULL,
+  sync_run_id INTEGER REFERENCES sync_runs(id),
+  UNIQUE(source_group_id, source_user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_memberships_current ON user_group_memberships(source_group_id, is_current);
+
+CREATE TABLE IF NOT EXISTS shift_reservations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_reservation_id TEXT,
+  source_shift_id TEXT NOT NULL,
+  source_user_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'reserved',
+  reserved_at TEXT,
+  canceled_at TEXT,
+  observed_at TEXT NOT NULL,
+  sync_run_id INTEGER REFERENCES sync_runs(id),
+  source_payload TEXT NOT NULL,
+  UNIQUE(source_shift_id, source_user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_reservations_shift ON shift_reservations(source_shift_id);
+CREATE INDEX IF NOT EXISTS idx_reservations_user ON shift_reservations(source_user_id);
+
+CREATE TABLE IF NOT EXISTS attendance_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_event_id TEXT NOT NULL UNIQUE,
+  source_user_id TEXT NOT NULL,
+  source_shift_id TEXT,
+  event_type TEXT NOT NULL,
+  event_at TEXT NOT NULL,
+  status TEXT,
+  observed_at TEXT NOT NULL,
+  sync_run_id INTEGER REFERENCES sync_runs(id),
+  source_payload TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_attendance_user_time ON attendance_events(source_user_id, event_at);
+
+CREATE TABLE IF NOT EXISTS plans (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  work_date TEXT NOT NULL,
+  department TEXT NOT NULL,
+  location_code TEXT NOT NULL,
+  shift_code TEXT NOT NULL,
+  plan_value INTEGER NOT NULL CHECK (plan_value >= 0),
+  source TEXT NOT NULL DEFAULT 'user',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(work_date, department, location_code, shift_code)
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  action TEXT NOT NULL,
+  actor TEXT,
+  request_path TEXT,
+  details_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS sync_locks (
+  lock_key TEXT PRIMARY KEY,
+  source_key TEXT NOT NULL,
+  acquired_at TEXT NOT NULL,
+  owner TEXT NOT NULL
+);
