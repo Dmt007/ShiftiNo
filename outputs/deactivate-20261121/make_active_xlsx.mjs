@@ -1,0 +1,12 @@
+import fs from 'node:fs/promises';
+import {Workbook, SpreadsheetFile} from '@oai/artifact-tool';
+const rows=JSON.parse(await fs.readFile('C:/ShiftiNo/outputs/deactivate-20261121/active-rows2.json','utf8'));
+const wb=Workbook.create();const sh=wb.worksheets.add('شیفت‌های فعال');
+const headers=Object.keys(rows[0]);sh.getRangeByIndexes(0,0,1,headers.length).values=[headers];sh.getRangeByIndexes(1,0,rows.length,headers.length).values=rows.map(r=>headers.map(h=>r[h]));
+sh.getRange(`A1:${String.fromCharCode(64+headers.length)}${rows.length+1}`).format.font={name:'Arial',size:10};
+sh.getRange(`A1:${String.fromCharCode(64+headers.length)}1`).format={fill:'#1F4E78',font:{name:'Arial',size:10,bold:true,color:'#FFFFFF'}};
+sh.getRange(`A1:${String.fromCharCode(64+headers.length)}${rows.length+1}`).format.verticalAlignment='center';
+for(const [c,w] of [['A',18],['B',24],['C',34],['D',12],['E',22],['F',22],['G',12],['H',12],['I',16],['J',10]]) sh.getRange(`${c}:${c}`).format.columnWidth=w;
+sh.freezePanes.freezeRows(1);sh.showGridLines=false;wb.recalculate();
+const x=await SpreadsheetFile.exportXlsx(wb);await x.save('C:/ShiftiNo/outputs/active-shifts-readable-1405-09-01-to-07.xlsx');
+console.log('saved',rows.length);

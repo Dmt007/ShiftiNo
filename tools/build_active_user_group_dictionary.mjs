@@ -1,0 +1,41 @@
+import fs from "node:fs/promises";
+import {FileBlob, SpreadsheetFile} from "@oai/artifact-tool";
+
+const input = process.argv[2];
+const output = process.argv[3];
+const data = JSON.parse(await fs.readFile(input, "utf8"));
+const wb = await SpreadsheetFile.importXlsx(await FileBlob.load("C:/ShiftiNo/bulk-message-black_friday_bonus-template.xlsx"));
+const sheet = wb.worksheets.getItem("Worksheet");
+sheet.name = "User Dictionary";
+sheet.getRange("A1:H5000").clear({applyTo: "all"});
+const userHeader = [["Name", "Mobile", "Employee code", "Gender", "Gender label", "User active", "Groups", "Group count"]];
+const userRows = data.users.map(x => [x.name, x.mobile, x.employee_code, x.gender, x.gender_label, x.user_is_active ? "Active" : "Inactive", x.groups.map(g => g.group_name).join("، "), x.groups.length]);
+sheet.getRange(`A1:H${userRows.length + 1}`).values = userHeader.concat(userRows);
+sheet.getRange("A1:H1").format = {fill: "#1F4E78", font: {bold: true, color: "#FFFFFF"}, horizontalAlignment: "center", verticalAlignment: "center"};
+sheet.getRange("A:H").format.wrapText = true;
+sheet.freezePanes.freezeRows(1);
+for (const [col, width] of [["A:A", 28], ["B:B", 16], ["C:C", 18], ["D:E", 14], ["F:F", 14], ["G:G", 32], ["H:H", 14]]) sheet.getRange(col).format.columnWidth = width;
+
+const memberships = wb.worksheets.add("Group Memberships");
+const memberHeader = [["Name", "Mobile", "Employee code", "Gender", "Gender label", "User active", "Group", "Group ID", "Group active", "Added at"]];
+const memberRows = data.members.map(x => [x.name, x.mobile, x.employee_code, x.gender, x.gender_label, x.user_is_active ? "Active" : "Inactive", x.group_name, x.group_id, x.group_is_active ? "Active" : "Inactive", x.added_at]);
+memberships.getRange(`A1:J${memberRows.length + 1}`).values = memberHeader.concat(memberRows);
+memberships.getRange("A1:J1").format = {fill: "#7030A0", font: {bold: true, color: "#FFFFFF"}, horizontalAlignment: "center", verticalAlignment: "center"};
+memberships.getRange("A:J").format.wrapText = true;
+memberships.freezePanes.freezeRows(1);
+for (const [col, width] of [["A:A", 28], ["B:B", 16], ["C:C", 18], ["D:E", 14], ["F:F", 14], ["G:G", 24], ["H:H", 18], ["I:I", 14], ["J:J", 24]]) memberships.getRange(col).format.columnWidth = width;
+
+const groupSheet = wb.worksheets.add("Active Groups");
+const groupHeader = [["Group", "Group ID", "Members", "Upcoming shifts", "Active", "Description"]];
+const groupRows = data.active_groups.map(x => [x.name, x.id, x.users_count, x.upcoming_shifts_count, x.is_active ? "Active" : "Inactive", x.description || ""]);
+groupSheet.getRange(`A1:F${groupRows.length + 1}`).values = groupHeader.concat(groupRows);
+groupSheet.getRange("A1:F1").format = {fill: "#70AD47", font: {bold: true, color: "#FFFFFF"}, horizontalAlignment: "center"};
+groupSheet.getRange("A:F").format.wrapText = true;
+groupSheet.freezePanes.freezeRows(1);
+for (const [col, width] of [["A:A", 28], ["B:B", 18], ["C:D", 16], ["E:E", 14], ["F:F", 42]]) groupSheet.getRange(col).format.columnWidth = width;
+wb.recalculate();
+const errors = await wb.inspect({kind: "match", searchTerm: "#REF!|#DIV/0!|#VALUE!|#NAME\\?|#N/A|#NUM!|#NULL!|#SPILL!|#CALC!", options: {useRegex: true, maxResults: 100}, summary: "dictionary errors"});
+console.log(errors.ndjson);
+const exported = await SpreadsheetFile.exportXlsx(wb);
+await exported.save(output);
+console.log(`saved ${output}`);

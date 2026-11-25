@@ -1,0 +1,47 @@
+{
+  "source_snapshot": "2026-11-21T14:51:47.541694+03:30",
+  "rows": 39,
+  "seats": 568.0,
+  "coverage": "all 39 matching groups; no missing, extra, duplicate or full shifts",
+  "verified": [
+    "capacity",
+    "Jalali start/end dates",
+    "overnight dates",
+    "task",
+    "center",
+    "address formulas and cached addresses",
+    "gender",
+    "titles",
+    "template access groups",
+    "hidden reference sheet",
+    "gender validation",
+    "no Excel error cells"
+  ],
+  "price_issues": [],
+  "by_task": [
+    {
+      "task": "Dispatch",
+      "center": "Zarand",
+      "rows": 12,
+      "seats": 177.0
+    },
+    {
+      "task": "Fulfillment Center (FC)",
+      "center": "Mehrabad",
+      "rows": 12,
+      "seats": 340.0
+    },
+    {
+      "task": "HUB",
+      "center": "Mehrabad",
+      "rows": 6,
+      "seats": 24.0
+    },
+    {
+      "task": "Dispatch",
+      "center": "Mehrabad",
+      "rows": 9,
+      "seats": 27.0
+    }
+  ]
+}

@@ -1,0 +1,109 @@
+{
+  "ok": true,
+  "log": [
+    {
+      "id": "eQGx5AOxoBZ",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Dispatch",
+      "title": "دیسپچ شب مرکز مهرآباد(H)",
+      "start": "2026-11-26 19:00:00",
+      "capacity": 8,
+      "booked_before": 8,
+      "booked_after": 8,
+      "reservationsUnchanged": true,
+      "canceled": null
+    },
+    {
+      "id": "YAXwZ5XJjyW",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Dispatch",
+      "title": "دیسپچ شب مرکز مهرآباد(L)",
+      "start": "2026-11-26 19:00:00",
+      "capacity": 2,
+      "booked_before": 2,
+      "booked_after": 2,
+      "reservationsUnchanged": true,
+      "canceled": null
+    },
+    {
+      "id": "ey6wa3KxaRE",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Dispatch",
+      "title": "دیسپچ شب مرکز مهرآباد(N)",
+      "start": "2026-11-26 19:00:00",
+      "capacity": 16,
+      "booked_before": 15,
+      "booked_after": 15,
+      "reservationsUnchanged": true,
+      "canceled": null
+    },
+    {
+      "id": "K7zgyakg49A",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Dispatch",
+      "title": "دیسپچ صبح مرکز زرند(H)",
+      "start": "2026-11-26 07:00:00",
+      "capacity": 12,
+      "booked_before": 12,
+      "booked_after": 12,
+      "reservationsUnchanged": true,
+      "canceled": null
+    },
+    {
+      "id": "QeMJjmvxljP",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Dispatch",
+      "title": "دیسپچ صبح مرکز زرند(L)",
+      "start": "2026-11-26 07:00:00",
+      "capacity": 3,
+      "booked_before": 3,
+      "booked_after": 3,
+      "reservationsUnchanged": true,
+      "canceled": null
+    },
+    {
+      "id": "vyYgWvPwAqO",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Dispatch",
+      "title": "دیسپچ صبح مرکز زرند(N)",
+      "start": "2026-11-26 07:00:00",
+      "capacity": 20,
+      "booked_before": 2,
+      "booked_after": 2,
+      "reservationsUnchanged": true,
+      "canceled": null
+    },
+    {
+      "id": "WqQJpjAgm26",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Dispatch",
+      "title": "دیسپچ صبح مرکز مهرآباد(H)",
+      "start": "2026-11-26 07:00:00",
+      "capacity": 8,
+      "booked_before": 8,
+      "booked_after": 8,
+      "reservationsUnchanged": true,
+      "canceled": null
+    },
+    {
+      "id": "Mzlw8ZVx152",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Dispatch",
+      "title": "دیسپچ صبح مرکز مهرآباد(L)",
+      "start": "2026-11-26 07:00:00",
+      "capacity": 2,
+      "booked_before": 2,
+      "booked_after": 2,
+      "reservationsUnchanged": true,
+      "canceled": null
+    }
+  ]
+}

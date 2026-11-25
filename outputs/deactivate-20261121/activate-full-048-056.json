@@ -1,0 +1,66 @@
+[
+  {
+    "id": "o8EJzl2gDel",
+    "result": "activated",
+    "http": 200,
+    "date": "2026-11-25 07:00:00",
+    "capacity": 8,
+    "booked": 8
+  },
+  {
+    "id": "Yd1JleZw68z",
+    "result": "activated",
+    "http": 200,
+    "date": "2026-11-25 07:00:00",
+    "capacity": 2,
+    "booked": 2
+  },
+  {
+    "id": "N6dgYOyJvWy",
+    "result": "activated",
+    "http": 200,
+    "date": "2026-11-25 19:00:00",
+    "capacity": 29,
+    "booked": 29
+  },
+  {
+    "id": "QXjgPeGxmW8",
+    "result": "activated",
+    "http": 200,
+    "date": "2026-11-25 19:00:00",
+    "capacity": 5,
+    "booked": 5
+  },
+  {
+    "id": "eDBg0WNwEno",
+    "result": "activated",
+    "http": 200,
+    "date": "2026-11-25 07:00:00",
+    "capacity": 5,
+    "booked": 5
+  },
+  {
+    "id": "0M7wv55JVvq",
+    "result": "activated",
+    "http": 200,
+    "date": "2026-11-25 07:00:00",
+    "capacity": 4,
+    "booked": 4
+  },
+  {
+    "id": "1eZJ9ojg4oa",
+    "result": "activated",
+    "http": 200,
+    "date": "2026-11-26 19:00:00",
+    "capacity": 12,
+    "booked": 12
+  },
+  {
+    "id": "edWg61KwYMv",
+    "result": "activated",
+    "http": 200,
+    "date": "2026-11-26 19:00:00",
+    "capacity": 2,
+    "booked": 2
+  }
+]

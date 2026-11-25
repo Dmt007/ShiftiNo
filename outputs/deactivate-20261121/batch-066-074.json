@@ -1,0 +1,109 @@
+{
+  "ok": true,
+  "log": [
+    {
+      "id": "QMBJ4V7gP85",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Dispatch",
+      "title": "دیسپچ صبح مرکز زرند(L)",
+      "start": "2026-11-25 07:00:00",
+      "capacity": 3,
+      "booked_before": 3,
+      "booked_after": 3,
+      "reservationsUnchanged": true,
+      "canceled": null
+    },
+    {
+      "id": "EnRgmN3xBXr",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Dispatch",
+      "title": "دیسپچ صبح مرکز زرند(N)",
+      "start": "2026-11-25 07:00:00",
+      "capacity": 20,
+      "booked_before": 4,
+      "booked_after": 4,
+      "reservationsUnchanged": true,
+      "canceled": null
+    },
+    {
+      "id": "o8EJzl2gDel",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Dispatch",
+      "title": "دیسپچ صبح مرکز مهرآباد(H)",
+      "start": "2026-11-25 07:00:00",
+      "capacity": 8,
+      "booked_before": 8,
+      "booked_after": 8,
+      "reservationsUnchanged": true,
+      "canceled": null
+    },
+    {
+      "id": "Yd1JleZw68z",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Dispatch",
+      "title": "دیسپچ صبح مرکز مهرآباد(L)",
+      "start": "2026-11-25 07:00:00",
+      "capacity": 2,
+      "booked_before": 2,
+      "booked_after": 2,
+      "reservationsUnchanged": true,
+      "canceled": null
+    },
+    {
+      "id": "Mzlw80Ew152",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Dispatch",
+      "title": "دیسپچ صبح مرکز مهرآباد(N)",
+      "start": "2026-11-25 07:00:00",
+      "capacity": 13,
+      "booked_before": 7,
+      "booked_after": 7,
+      "reservationsUnchanged": true,
+      "canceled": null
+    },
+    {
+      "id": "N6dgYOyJvWy",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Fulfillment Center (FC)",
+      "title": "اف سی شب(H)",
+      "start": "2026-11-25 19:00:00",
+      "capacity": 29,
+      "booked_before": 29,
+      "booked_after": 29,
+      "reservationsUnchanged": true,
+      "canceled": null
+    },
+    {
+      "id": "QXjgPeGxmW8",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Fulfillment Center (FC)",
+      "title": "اف سی شب(L)",
+      "start": "2026-11-25 19:00:00",
+      "capacity": 5,
+      "booked_before": 5,
+      "booked_after": 5,
+      "reservationsUnchanged": true,
+      "canceled": null
+    },
+    {
+      "id": "8byxkEYw4WL",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Fulfillment Center (FC)",
+      "title": "اف سی شب(N)",
+      "start": "2026-11-25 19:00:00",
+      "capacity": 48,
+      "booked_before": 15,
+      "booked_after": 15,
+      "reservationsUnchanged": true,
+      "canceled": null
+    }
+  ]
+}

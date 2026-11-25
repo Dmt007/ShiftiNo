@@ -1,0 +1,17 @@
+{
+  "targets": 137,
+  "confirmed_inactive": 137,
+  "missing": [],
+  "still_active": [],
+  "canceled": [],
+  "capacity_changes": [],
+  "by_task": {
+    "Dispatch": 84,
+    "Fulfillment Center (FC)": 41,
+    "HUB": 7,
+    "RTS": 5
+  },
+  "before_booked": 1492,
+  "after_booked": 1492,
+  "active_in_range": 0
+}

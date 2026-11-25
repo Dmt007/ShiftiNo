@@ -1,0 +1,345 @@
+[
+  {
+    "date": "2026-11-22",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 23
+  },
+  {
+    "date": "2026-11-22",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 26
+  },
+  {
+    "date": "2026-11-22",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 35
+  },
+  {
+    "date": "2026-11-22",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 35
+  },
+  {
+    "date": "2026-11-22",
+    "department": "FC",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 88
+  },
+  {
+    "date": "2026-11-22",
+    "department": "FC",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 82
+  },
+  {
+    "date": "2026-11-22",
+    "department": "HUB",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 9
+  },
+  {
+    "date": "2026-11-23",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 23
+  },
+  {
+    "date": "2026-11-23",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 26
+  },
+  {
+    "date": "2026-11-23",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 35
+  },
+  {
+    "date": "2026-11-23",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 35
+  },
+  {
+    "date": "2026-11-23",
+    "department": "FC",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 88
+  },
+  {
+    "date": "2026-11-23",
+    "department": "FC",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 82
+  },
+  {
+    "date": "2026-11-23",
+    "department": "HUB",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 9
+  },
+  {
+    "date": "2026-11-24",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 23
+  },
+  {
+    "date": "2026-11-24",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 26
+  },
+  {
+    "date": "2026-11-24",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 35
+  },
+  {
+    "date": "2026-11-24",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 35
+  },
+  {
+    "date": "2026-11-24",
+    "department": "FC",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 88
+  },
+  {
+    "date": "2026-11-24",
+    "department": "FC",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 82
+  },
+  {
+    "date": "2026-11-24",
+    "department": "HUB",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 9
+  },
+  {
+    "date": "2026-11-25",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 23
+  },
+  {
+    "date": "2026-11-25",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 26
+  },
+  {
+    "date": "2026-11-25",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 35
+  },
+  {
+    "date": "2026-11-25",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 35
+  },
+  {
+    "date": "2026-11-25",
+    "department": "FC",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 88
+  },
+  {
+    "date": "2026-11-25",
+    "department": "FC",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 82
+  },
+  {
+    "date": "2026-11-25",
+    "department": "HUB",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 9
+  },
+  {
+    "date": "2026-11-26",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 23
+  },
+  {
+    "date": "2026-11-26",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 26
+  },
+  {
+    "date": "2026-11-26",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 35
+  },
+  {
+    "date": "2026-11-26",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 35
+  },
+  {
+    "date": "2026-11-26",
+    "department": "FC",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 91
+  },
+  {
+    "date": "2026-11-26",
+    "department": "FC",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 82
+  },
+  {
+    "date": "2026-11-26",
+    "department": "HUB",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 9
+  },
+  {
+    "date": "2026-11-27",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 23
+  },
+  {
+    "date": "2026-11-27",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 26
+  },
+  {
+    "date": "2026-11-27",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 35
+  },
+  {
+    "date": "2026-11-27",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 35
+  },
+  {
+    "date": "2026-11-27",
+    "department": "FC",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 88
+  },
+  {
+    "date": "2026-11-27",
+    "department": "FC",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 82
+  },
+  {
+    "date": "2026-11-27",
+    "department": "HUB",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 9
+  },
+  {
+    "date": "2026-11-28",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 23
+  },
+  {
+    "date": "2026-11-28",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 26
+  },
+  {
+    "date": "2026-11-28",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 35
+  },
+  {
+    "date": "2026-11-28",
+    "department": "Dispatch",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 35
+  },
+  {
+    "date": "2026-11-28",
+    "department": "FC",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 88
+  },
+  {
+    "date": "2026-11-28",
+    "department": "FC",
+    "location": "Zarand",
+    "shift": "PM",
+    "plan": 82
+  },
+  {
+    "date": "2026-11-28",
+    "department": "HUB",
+    "location": "Zarand",
+    "shift": "AM",
+    "plan": 9
+  }
+]

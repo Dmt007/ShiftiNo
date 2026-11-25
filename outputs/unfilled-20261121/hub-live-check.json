@@ -1,0 +1,91 @@
+{
+  "url": "https://shiftino.snappshop.ir/admin/shifts?date_from=2026-11-22&date_to=2026-11-28&status=active&task_id=AmaZJMaJ9dE",
+  "filters": {
+    "task_id": "AmaZJMaJ9dE",
+    "date_from": "2026-11-22",
+    "date_to": "2026-11-28",
+    "status": "active"
+  },
+  "total": 7,
+  "last_page": 1,
+  "rows": [
+    {
+      "id": "edWg69mwYMv",
+      "task": "HUB",
+      "title": "هاب",
+      "start": "2026-11-28 08:00:00",
+      "end": "2026-11-28 20:00:00",
+      "capacity": 9,
+      "booked": 3,
+      "active": true,
+      "canceled": null
+    },
+    {
+      "id": "pd1gqpMwALY",
+      "task": "HUB",
+      "title": "هاب",
+      "start": "2026-11-27 08:00:00",
+      "end": "2026-11-27 20:00:00",
+      "capacity": 9,
+      "booked": 7,
+      "active": true,
+      "canceled": null
+    },
+    {
+      "id": "0M7wvPmxVvq",
+      "task": "HUB",
+      "title": "هاب",
+      "start": "2026-11-26 08:00:00",
+      "end": "2026-11-26 20:00:00",
+      "capacity": 9,
+      "booked": 9,
+      "active": true,
+      "canceled": null
+    },
+    {
+      "id": "10yJDKkxz9D",
+      "task": "HUB",
+      "title": "هاب",
+      "start": "2026-11-25 08:00:00",
+      "end": "2026-11-25 20:00:00",
+      "capacity": 9,
+      "booked": 5,
+      "active": true,
+      "canceled": null
+    },
+    {
+      "id": "8yPwBelJvOB",
+      "task": "HUB",
+      "title": "هاب",
+      "start": "2026-11-24 08:00:00",
+      "end": "2026-11-24 20:00:00",
+      "capacity": 9,
+      "booked": 4,
+      "active": true,
+      "canceled": null
+    },
+    {
+      "id": "edWg6DKJYMv",
+      "task": "HUB",
+      "title": "هاب",
+      "start": "2026-11-23 08:00:00",
+      "end": "2026-11-23 20:00:00",
+      "capacity": 9,
+      "booked": 5,
+      "active": true,
+      "canceled": null
+    },
+    {
+      "id": "pd1gqYjgALY",
+      "task": "HUB",
+      "title": "هاب",
+      "start": "2026-11-22 08:00:00",
+      "end": "2026-11-22 20:00:00",
+      "capacity": 9,
+      "booked": 6,
+      "active": true,
+      "canceled": null
+    }
+  ],
+  "observed_at": "2026-11-21T15:27:50.584369+03:30"
+}

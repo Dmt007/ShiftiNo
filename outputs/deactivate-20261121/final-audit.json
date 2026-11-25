@@ -1,0 +1,50 @@
+{
+  "observed_at": "2026-11-21T16:08:59.369754+03:30",
+  "current_records": 172,
+  "active_records": 124,
+  "old_records": 137,
+  "old_missing": [],
+  "old_data_changes": [
+    [
+      "pd1gqYjgALY",
+      9,
+      9,
+      6,
+      7
+    ],
+    [
+      "7nKJ3NExro0",
+      18,
+      18,
+      17,
+      15
+    ],
+    [
+      "edWg6DKJYMv",
+      9,
+      9,
+      5,
+      6
+    ],
+    [
+      "6bKwKWowkql",
+      20,
+      20,
+      9,
+      8
+    ]
+  ],
+  "old_full_active": 90,
+  "old_empty_nonhub_inactive": 41,
+  "hub_empty_intentionally_active": 6,
+  "new_records_checked": 28,
+  "new_active": 28,
+  "new_inactive": [],
+  "new_not_found": [],
+  "canceled_records_in_range": 0,
+  "bad_status_or_scope": [],
+  "booked_total_old": 1492,
+  "booked_total_current_old": 1491,
+  "capacity_total_old": 2051,
+  "capacity_total_current_old": 2051
+}

@@ -1,0 +1,14 @@
+import fs from 'node:fs/promises';
+import {FileBlob,SpreadsheetFile} from '@oai/artifact-tool';
+const dir='C:/ShiftiNo/outputs/dispatch-zarand-fc-male-1405-09-01-02';
+const text=await fs.readFile('C:/ShiftiNo/outputs/dispatch-zarand-fc-male-1405-09-01-02.tsv','utf16le');
+const rows=text.replace(/^\uFEFF/,'').trim().split(/\r?\n/).map(line=>line.split('\t')).slice(1).map(r=>r.map((v,i)=>i===6?null:(['7','8','9'].includes(String(i))?Number(v):v)));
+const wb=await SpreadsheetFile.importXlsx(await FileBlob.load('C:/ShiftiNo/shifts-template (3).xlsx'));
+const sh=wb.worksheets.getItem('Worksheet');
+sh.getRange('A2:L98').clear({applyTo:'contents'});
+sh.getRange('A2:L5').values=rows;
+sh.getRange('G2').formulas=[[`=IF(F2="","",IFERROR(VLOOKUP(F2,'مقادیر مجاز'!$B$2:$C$3,2,FALSE),""))`]];
+sh.getRange('G2:G5').fillDown();
+sh.getRange('D2:E5').setNumberFormat('@');sh.getRange('H2:J5').setNumberFormat('0');
+wb.recalculate();
+const x=await SpreadsheetFile.exportXlsx(wb);await x.save(`${dir}/dispatch-zarand-fc-male-template.xlsx`);console.log('saved',rows.length);

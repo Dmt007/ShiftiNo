@@ -1,0 +1,15 @@
+import {FileBlob, SpreadsheetFile} from "@oai/artifact-tool";
+const input = "C:/ShiftiNo/bulk-message-black_friday_bonus-template.xlsx";
+const output = "C:/ShiftiNo/bulk-message-black_friday_bonus-filled.xlsx";
+const wb = await SpreadsheetFile.importXlsx(await FileBlob.load(input));
+const ws = wb.worksheets.getItem("Worksheet");
+ws.getRange("A2:H1000").clear({applyTo:"contents"});
+ws.getRange("A2:H2").values = [["", 3.6, "۸", "۱۴", 4, "پنجشنبه ۵ آذر", "17:00", "20:00"]];
+ws.getRange("A1:H1").format = {font:{bold:true}, horizontalAlignment:"center", verticalAlignment:"center"};
+ws.getRange("A2:H2").format = {horizontalAlignment:"center", verticalAlignment:"center"};
+ws.getRange("B2").setNumberFormat("0.0");
+for (const [col, width] of [["A:A",16],["B:B",14],["C:D",16],["E:E",18],["F:F",24],["G:H",16]]) ws.getRange(col).format.columnWidth = width;
+wb.recalculate();
+const errors = await wb.inspect({kind:"match", searchTerm:"#REF!|#DIV/0!|#VALUE!|#NAME\\?|#N/A|#NUM!|#NULL!|#SPILL!|#CALC!", options:{useRegex:true,maxResults:100}, summary:"template errors"});
+console.log(errors.ndjson);
+const x = await SpreadsheetFile.exportXlsx(wb); await x.save(output); console.log(`saved ${output}`);

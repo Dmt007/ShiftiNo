@@ -1,0 +1,26 @@
+import fs from "node:fs/promises";
+import {FileBlob, SpreadsheetFile} from "@oai/artifact-tool";
+
+const dictionaryPath = process.argv[2] || "C:/ShiftiNo/outputs/active-user-group-members.json";
+const outputPath = process.argv[3] || "C:/ShiftiNo/bulk-message-black_friday_bonus-active-groups.xlsx";
+const dictionary = JSON.parse(await fs.readFile(dictionaryPath, "utf8"));
+const recipients = dictionary.users.filter(x => x.user_is_active === true && x.mobile).sort((a, b) => a.mobile.localeCompare(b.mobile));
+const unique = [...new Map(recipients.map(x => [x.mobile, x])).values()];
+
+const wb = await SpreadsheetFile.importXlsx(await FileBlob.load("C:/ShiftiNo/bulk-message-black_friday_bonus-template.xlsx"));
+const ws = wb.worksheets.getItem("Worksheet");
+ws.getRange("A2:H10000").clear({applyTo: "contents"});
+const rows = unique.map(x => [x.mobile, 3.6, "۸", "۱۴", 4, "پنجشنبه ۵ آذر", "17:00", "20:00"]);
+ws.getRange(`A2:H${rows.length + 1}`).values = rows;
+ws.getRange("A1:H1").format = {font: {bold: true}, horizontalAlignment: "center", verticalAlignment: "center"};
+ws.getRange(`A2:H${rows.length + 1}`).format = {horizontalAlignment: "center", verticalAlignment: "center"};
+ws.getRange(`A2:A${rows.length + 1}`).setNumberFormat("@");
+ws.getRange(`B2:B${rows.length + 1}`).setNumberFormat("0.0");
+for (const [col, width] of [["A:A", 16], ["B:B", 14], ["C:D", 16], ["E:E", 18], ["F:F", 24], ["G:H", 16]]) ws.getRange(col).format.columnWidth = width;
+ws.freezePanes.freezeRows(1);
+wb.recalculate();
+const errors = await wb.inspect({kind: "match", searchTerm: "#REF!|#DIV/0!|#VALUE!|#NAME\\?|#N/A|#NUM!|#NULL!|#SPILL!|#CALC!", options: {useRegex: true, maxResults: 100}, summary: "bulk SMS template errors"});
+console.log(errors.ndjson);
+const exported = await SpreadsheetFile.exportXlsx(wb);
+await exported.save(outputPath);
+console.log(`saved ${outputPath} with ${rows.length} recipients`);

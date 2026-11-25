@@ -1,0 +1,18 @@
+[
+  {
+    "id": "eQGx5YZxoBZ",
+    "result": "activated",
+    "http": 200,
+    "date": "2026-11-28 07:00:00",
+    "capacity": 5,
+    "booked": 5
+  },
+  {
+    "id": "1eZJ9XGx4oa",
+    "result": "activated",
+    "http": 200,
+    "date": "2026-11-28 07:00:00",
+    "capacity": 4,
+    "booked": 4
+  }
+]

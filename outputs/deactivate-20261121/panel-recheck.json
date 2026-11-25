@@ -1,0 +1,15 @@
+{
+  "checked_at": "2026-11-21T16:10:36.587929+03:30",
+  "records": 172,
+  "active": 124,
+  "inactive": 48,
+  "canceled": 0,
+  "old_full_active": 90,
+  "old_empty_nonhub_inactive": 41,
+  "hub_existing_active": 6,
+  "new_checked": 28,
+  "new_active": 28,
+  "new_inactive": [],
+  "booked_total": 1667,
+  "capacity_total": 2690
+}

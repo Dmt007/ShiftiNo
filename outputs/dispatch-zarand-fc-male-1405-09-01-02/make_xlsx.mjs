@@ -1,0 +1,12 @@
+import fs from 'node:fs/promises';
+import {Workbook, SpreadsheetFile} from '@oai/artifact-tool';
+const dir='C:/ShiftiNo/outputs/dispatch-zarand-fc-male-1405-09-01-02';
+const text=await fs.readFile('C:/ShiftiNo/outputs/dispatch-zarand-fc-male-1405-09-01-02.tsv','utf16le');
+const rows=text.replace(/^\uFEFF/,'').trim().split(/\r?\n/).map(line=>line.split('\t'));
+const wb=Workbook.create();const sh=wb.worksheets.add('Dispatch Zarand');
+sh.getRangeByIndexes(0,0,rows.length,rows[0].length).values=rows;
+sh.getRange('A1:L1').format={fill:'#1F4E78',font:{name:'Arial',size:10,bold:true,color:'#FFFFFF'}};
+sh.getRange(`A1:L${rows.length}`).format.font={name:'Arial',size:10};
+sh.getRange('A1:L4').format.verticalAlignment='center';sh.freezePanes.freezeRows(1);sh.showGridLines=false;
+for(const [c,w] of [['A',16],['B',30],['C',18],['D',24],['E',24],['F',18],['G',26],['H',12],['I',14],['J',18],['K',20],['L',65]])sh.getRange(`${c}:${c}`).format.columnWidth=w;
+wb.recalculate();const x=await SpreadsheetFile.exportXlsx(wb);await x.save(`${dir}/dispatch-zarand-fc-male-1405-09-01-02.xlsx`);console.log('saved',rows.length);

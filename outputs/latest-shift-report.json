@@ -1,0 +1,321 @@
+{
+  "read_at": "2026-11-22T20:16:21.892603+03:30",
+  "records_read": 177,
+  "rows": [
+    {
+      "date": "2026-11-22",
+      "task": "Dispatch",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "Ø´Ø¨",
+      "plan_capacity": 26,
+      "booked": 59,
+      "active_available": 1
+    },
+    {
+      "date": "2026-11-22",
+      "task": "Dispatch",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 23,
+      "booked": 39,
+      "active_available": 5
+    },
+    {
+      "date": "2026-11-22",
+      "task": "Fulfillment Center (FC)",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "Ø´Ø¨",
+      "plan_capacity": 82,
+      "booked": 72,
+      "active_available": 10
+    },
+    {
+      "date": "2026-11-22",
+      "task": "Fulfillment Center (FC)",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 88,
+      "booked": 64,
+      "active_available": 32
+    },
+    {
+      "date": "2026-11-22",
+      "task": "HUB",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 9,
+      "booked": 4,
+      "active_available": 5
+    },
+    {
+      "date": "2026-11-23",
+      "task": "Dispatch",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "Ø´Ø¨",
+      "plan_capacity": 26,
+      "booked": 61,
+      "active_available": 0
+    },
+    {
+      "date": "2026-11-23",
+      "task": "Dispatch",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 23,
+      "booked": 54,
+      "active_available": 4
+    },
+    {
+      "date": "2026-11-23",
+      "task": "Fulfillment Center (FC)",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "Ø´Ø¨",
+      "plan_capacity": 82,
+      "booked": 81,
+      "active_available": 0
+    },
+    {
+      "date": "2026-11-23",
+      "task": "Fulfillment Center (FC)",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 88,
+      "booked": 84,
+      "active_available": 2
+    },
+    {
+      "date": "2026-11-23",
+      "task": "HUB",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 9,
+      "booked": 7,
+      "active_available": 2
+    },
+    {
+      "date": "2026-11-24",
+      "task": "Dispatch",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "Ø´Ø¨",
+      "plan_capacity": 26,
+      "booked": 61,
+      "active_available": 0
+    },
+    {
+      "date": "2026-11-24",
+      "task": "Dispatch",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 23,
+      "booked": 51,
+      "active_available": 7
+    },
+    {
+      "date": "2026-11-24",
+      "task": "Fulfillment Center (FC)",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "Ø´Ø¨",
+      "plan_capacity": 82,
+      "booked": 82,
+      "active_available": 0
+    },
+    {
+      "date": "2026-11-24",
+      "task": "Fulfillment Center (FC)",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 88,
+      "booked": 79,
+      "active_available": 7
+    },
+    {
+      "date": "2026-11-24",
+      "task": "HUB",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 9,
+      "booked": 7,
+      "active_available": 2
+    },
+    {
+      "date": "2026-11-25",
+      "task": "Dispatch",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "Ø´Ø¨",
+      "plan_capacity": 26,
+      "booked": 62,
+      "active_available": 0
+    },
+    {
+      "date": "2026-11-25",
+      "task": "Dispatch",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 23,
+      "booked": 58,
+      "active_available": 0
+    },
+    {
+      "date": "2026-11-25",
+      "task": "Fulfillment Center (FC)",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "Ø´Ø¨",
+      "plan_capacity": 82,
+      "booked": 79,
+      "active_available": 2
+    },
+    {
+      "date": "2026-11-25",
+      "task": "Fulfillment Center (FC)",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 88,
+      "booked": 79,
+      "active_available": 7
+    },
+    {
+      "date": "2026-11-25",
+      "task": "HUB",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 9,
+      "booked": 9,
+      "active_available": 0
+    },
+    {
+      "date": "2026-11-26",
+      "task": "Dispatch",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "Ø´Ø¨",
+      "plan_capacity": 26,
+      "booked": 60,
+      "active_available": 0
+    },
+    {
+      "date": "2026-11-26",
+      "task": "Dispatch",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 23,
+      "booked": 51,
+      "active_available": 7
+    },
+    {
+      "date": "2026-11-26",
+      "task": "Fulfillment Center (FC)",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "Ø´Ø¨",
+      "plan_capacity": 82,
+      "booked": 82,
+      "active_available": 0
+    },
+    {
+      "date": "2026-11-26",
+      "task": "Fulfillment Center (FC)",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 91,
+      "booked": 74,
+      "active_available": 15
+    },
+    {
+      "date": "2026-11-26",
+      "task": "HUB",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 9,
+      "booked": 9,
+      "active_available": 0
+    },
+    {
+      "date": "2026-11-27",
+      "task": "Dispatch",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "Ø´Ø¨",
+      "plan_capacity": 26,
+      "booked": 61,
+      "active_available": 0
+    },
+    {
+      "date": "2026-11-27",
+      "task": "Dispatch",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 23,
+      "booked": 58,
+      "active_available": 1
+    },
+    {
+      "date": "2026-11-27",
+      "task": "Fulfillment Center (FC)",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "Ø´Ø¨",
+      "plan_capacity": 82,
+      "booked": 80,
+      "active_available": 1
+    },
+    {
+      "date": "2026-11-27",
+      "task": "Fulfillment Center (FC)",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 88,
+      "booked": 54,
+      "active_available": 35
+    },
+    {
+      "date": "2026-11-27",
+      "task": "HUB",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 9,
+      "booked": 9,
+      "active_available": 0
+    },
+    {
+      "date": "2026-11-28",
+      "task": "Dispatch",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "Ø´Ø¨",
+      "plan_capacity": 26,
+      "booked": 59,
+      "active_available": 0
+    },
+    {
+      "date": "2026-11-28",
+      "task": "Dispatch",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 23,
+      "booked": 52,
+      "active_available": 6
+    },
+    {
+      "date": "2026-11-28",
+      "task": "Fulfillment Center (FC)",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "Ø´Ø¨",
+      "plan_capacity": 82,
+      "booked": 81,
+      "active_available": 0
+    },
+    {
+      "date": "2026-11-28",
+      "task": "Fulfillment Center (FC)",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 88,
+      "booked": 60,
+      "active_available": 28
+    },
+    {
+      "date": "2026-11-28",
+      "task": "HUB",
+      "location": "Ù…Ù‡Ø±Ø¢Ø¨Ø§Ø¯",
+      "shift": "ØµØ¨Ø­",
+      "plan_capacity": 9,
+      "booked": 9,
+      "active_available": 0
+    }
+  ]
+}

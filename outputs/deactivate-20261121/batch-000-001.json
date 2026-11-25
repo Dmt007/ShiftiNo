@@ -1,0 +1,18 @@
+{
+  "ok": true,
+  "log": [
+    {
+      "id": "XNlJVEyx3BW",
+      "result": "deactivated",
+      "http": 200,
+      "task": "Dispatch",
+      "title": "دیسپچ شب مرکز زرند(H)",
+      "start": "2026-11-22 19:00:00",
+      "capacity": 12,
+      "booked_before": 12,
+      "booked_after": 12,
+      "reservationsUnchanged": true,
+      "canceled": null
+    }
+  ]
+}
