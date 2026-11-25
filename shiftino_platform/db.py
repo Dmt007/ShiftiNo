@@ -86,7 +86,7 @@ class Database:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
         stamp = now()
         self.conn.execute("UPDATE plans SET created_at=COALESCE(created_at,?), updated_at=COALESCE(updated_at,?)", (stamp, stamp))
-        for row in self.conn.execute("SELECT id,title,start_at,end_at,task_name,task_id,source_payload FROM shifts WHERE shift_key IS NULL OR shift_core_key IS NULL"):
+        for row in self.conn.execute("SELECT id,title,start_at,end_at,task_name,task_id,source_payload FROM shifts"):
             try:
                 payload = json.loads(row[6] or "{}")
                 address = payload.get("location_address") or payload.get("address") or ""
@@ -94,7 +94,7 @@ class Database:
                 self.conn.execute("UPDATE shifts SET shift_key=?,shift_core_key=? WHERE id=?", (shift_key(row[1], row[2], row[3], address, task), shift_core_key(row[1], row[2], row[3], task), row[0]))
             except (TypeError, ValueError, json.JSONDecodeError):
                 continue
-        for row in self.conn.execute("SELECT id,source_shift_id,source_payload FROM attendance_events WHERE shift_key IS NULL OR shift_core_key IS NULL"):
+        for row in self.conn.execute("SELECT id,source_shift_id,source_payload FROM attendance_events"):
             try:
                 payload = json.loads(row[2] or "{}"); shift = payload.get("shift") or {}
                 source_shift_id = row[1] or shift.get("id") or payload.get("shift_id")
