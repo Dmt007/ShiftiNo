@@ -31,7 +31,25 @@ aside{background:var(--nav);color:#dbe7f8;padding:24px 16px;position:sticky;top:
 def dashboard(db: Database) -> dict:
     metrics = db.rows("SELECT COUNT(*) total, COALESCE(SUM(booked_count),0) reserved, COALESCE(SUM(CASE WHEN is_active=1 THEN total_capacity-booked_count ELSE 0 END),0) open FROM shifts WHERE canceled_at IS NULL")[0]
     runs = db.rows("SELECT source_key,status,finished_at,rows_written,retry_count,error_message FROM sync_runs ORDER BY started_at DESC LIMIT 8")
-    latest = db.rows("SELECT date(s.start_at) work_date, s.task_name, COALESCE(s.location_name,s.location_code,'—') location, CASE WHEN CAST(strftime('%H', s.start_at) AS INTEGER) BETWEEN 6 AND 8 THEN 'Shift 1 · Morning' WHEN CAST(strftime('%H', s.start_at) AS INTEGER) BETWEEN 15 AND 20 THEN 'Shift 2 · Evening' ELSE 'Other' END shift_name, SUM(s.booked_count) reserved, SUM(CASE WHEN s.is_active=1 THEN s.total_capacity-s.booked_count ELSE 0 END) open, SUM((SELECT COUNT(DISTINCT a.id) FROM attendance_events a WHERE (a.source_shift_id=s.source_shift_id OR a.shift_key=s.shift_key OR a.shift_core_key=s.shift_core_key) AND lower(COALESCE(json_extract(a.source_payload,'$.attendance_status'),a.status,'')) IN ('partial','in_progress','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل'))) attendance_count FROM shifts s WHERE s.canceled_at IS NULL GROUP BY date(s.start_at),s.task_name,location,shift_name ORDER BY work_date DESC LIMIT 18")
+    present_statuses = {"present_full", "present_partial", "in_progress", "partial", "full", "حضور جزئی", "درحال حضور", "در حال حضور", "حضور کامل"}
+    attendance_by_shift = {row["source_shift_id"]: int(row["attendance_count"] or 0) for row in db.rows("SELECT source_shift_id,COUNT(DISTINCT source_user_id) attendance_count FROM attendance_events WHERE status IN ('present_full','present_partial','in_progress','partial','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل') GROUP BY source_shift_id")}
+    grouped = {}
+    for shift in db.rows("SELECT source_shift_id,start_at,task_name,location_name,location_code,total_capacity,booked_count,is_active,canceled_at FROM shifts WHERE canceled_at IS NULL"):
+        start = str(shift["start_at"] or "")
+        work_date = start[:10]
+        try:
+            hour = int(start[11:13])
+        except (ValueError, TypeError):
+            hour = -1
+        shift_name = "Shift 1 · Morning" if 6 <= hour <= 8 else ("Shift 2 · Evening" if 15 <= hour <= 20 else "Other")
+        location = shift["location_name"] or shift["location_code"] or "—"
+        key = (work_date, shift["task_name"], location, shift_name)
+        item = grouped.setdefault(key, {"work_date": work_date, "task_name": shift["task_name"], "location": location, "shift_name": shift_name, "reserved": 0, "open": 0, "attendance_count": 0})
+        item["reserved"] += int(shift["booked_count"] or 0)
+        if shift["is_active"]:
+            item["open"] += int(shift["total_capacity"] or 0) - int(shift["booked_count"] or 0)
+        item["attendance_count"] += attendance_by_shift.get(shift["source_shift_id"], 0)
+    latest = sorted(grouped.values(), key=lambda row: row["work_date"], reverse=True)[:18]
     issues = db.rows("SELECT severity,rule_code,entity_type,entity_key,created_at FROM data_quality_issues WHERE resolved_at IS NULL ORDER BY id DESC LIMIT 10")
     return {"metrics": metrics, "runs": runs, "latest": latest, "issues": issues}
 
@@ -162,8 +180,8 @@ class Handler(BaseHTTPRequestHandler):
             rows = self.db.rows(f"""SELECT u.source_user_id,u.name,u.mobile,u.employee_code,
                 COUNT(DISTINCT CASE WHEN r.status NOT IN ('canceled','cancelled') THEN r.id END) reserved_count,
                 COUNT(DISTINCT CASE WHEN r.status IN ('canceled','cancelled') THEN r.id END) canceled_count,
-                COUNT(DISTINCT CASE WHEN a.id IS NOT NULL AND lower(COALESCE(json_extract(a.source_payload,'$.attendance_status'),a.status,'')) IN ('partial','in_progress','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل') THEN r.id END) attended_count,
-                COUNT(DISTINCT CASE WHEN r.status NOT IN ('canceled','cancelled') AND a.id IS NULL THEN r.id END) absent_count
+                COUNT(DISTINCT CASE WHEN a.status IN ('present_full','present_partial','in_progress','partial','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل') THEN r.id END) attended_count,
+                COUNT(DISTINCT CASE WHEN r.status NOT IN ('canceled','cancelled') AND datetime(s.end_at) < datetime('now','localtime') AND NOT EXISTS (SELECT 1 FROM attendance_events a2 WHERE a2.source_user_id=r.source_user_id AND (a2.source_shift_id=r.source_shift_id OR a2.shift_key=COALESCE(r.shift_key,s.shift_key) OR a2.shift_core_key=COALESCE(r.shift_core_key,s.shift_core_key)) AND a2.status IN ('present_full','present_partial','in_progress','partial','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل')) THEN r.id END) absent_count
                 FROM users u LEFT JOIN shift_reservations r ON r.source_user_id=u.source_user_id
                 LEFT JOIN shifts s ON s.source_shift_id=r.source_shift_id OR (r.source_shift_id IS NULL AND (s.shift_key=r.shift_key OR s.shift_core_key=r.shift_core_key))
                 LEFT JOIN attendance_events a ON a.source_user_id=r.source_user_id AND (a.source_shift_id=r.source_shift_id OR a.shift_key=COALESCE(r.shift_key,s.shift_key) OR a.shift_core_key=COALESCE(r.shift_core_key,s.shift_core_key))
@@ -241,12 +259,12 @@ class Handler(BaseHTTPRequestHandler):
                 rows = self.db.rows(f"""SELECT u.source_user_id,u.name,u.mobile,u.employee_code,
                     COUNT(DISTINCT CASE WHEN r.status NOT IN ('canceled','cancelled') THEN r.id END) reserved_count,
                     COUNT(DISTINCT CASE WHEN r.status IN ('canceled','cancelled') THEN r.id END) canceled_count,
-                    COUNT(DISTINCT CASE WHEN a.id IS NOT NULL AND lower(COALESCE(json_extract(a.source_payload,'$.attendance_status'),a.status,'')) IN ('partial','in_progress','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل') THEN r.id END) attended_count,
-                    COUNT(DISTINCT CASE WHEN r.status NOT IN ('canceled','cancelled') AND a.id IS NULL THEN r.id END) absent_count
+                    COUNT(DISTINCT CASE WHEN a.status IN ('present_full','present_partial','in_progress','partial','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل') THEN r.id END) attended_count,
+                    COUNT(DISTINCT CASE WHEN r.status NOT IN ('canceled','cancelled') AND datetime(s.end_at) < datetime('now','localtime') AND NOT EXISTS (SELECT 1 FROM attendance_events a2 WHERE a2.source_user_id=r.source_user_id AND (a2.source_shift_id=r.source_shift_id OR a2.shift_key=COALESCE(r.shift_key,s.shift_key) OR a2.shift_core_key=COALESCE(r.shift_core_key,s.shift_core_key)) AND a2.status IN ('present_full','present_partial','in_progress','partial','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل')) THEN r.id END) absent_count
                     FROM users u LEFT JOIN shift_reservations r ON r.source_user_id=u.source_user_id LEFT JOIN shifts s ON s.source_shift_id=r.source_shift_id OR (r.source_shift_id IS NULL AND (s.shift_key=r.shift_key OR s.shift_core_key=r.shift_core_key)) LEFT JOIN attendance_events a ON a.source_user_id=r.source_user_id AND (a.source_shift_id=r.source_shift_id OR a.shift_key=COALESCE(r.shift_key,s.shift_key) OR a.shift_core_key=COALESCE(r.shift_core_key,s.shift_core_key)) WHERE 1=1 {clause} GROUP BY u.source_user_id,u.name,u.mobile,u.employee_code ORDER BY reserved_count DESC""", args)
                 table = None
             if name == "daily-summary":
-                rows = self.db.rows("SELECT date(s.start_at) work_date,s.task_name,COALESCE(s.location_name,s.location_code,'—') location,CASE WHEN CAST(strftime('%H',s.start_at) AS INTEGER) BETWEEN 6 AND 8 THEN 'Shift 1 · Morning' WHEN CAST(strftime('%H',s.start_at) AS INTEGER) BETWEEN 15 AND 20 THEN 'Shift 2 · Evening' ELSE 'Other' END shift_name,SUM(s.booked_count) reserved,SUM((SELECT COUNT(DISTINCT a.id) FROM attendance_events a WHERE (a.source_shift_id=s.source_shift_id OR a.shift_key=s.shift_key OR a.shift_core_key=s.shift_core_key) AND lower(COALESCE(json_extract(a.source_payload,'$.attendance_status'),a.status,'')) IN ('partial','in_progress','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل'))) attendance_count,SUM(CASE WHEN s.is_active=1 THEN s.total_capacity-s.booked_count ELSE 0 END) open FROM shifts s WHERE s.canceled_at IS NULL GROUP BY date(s.start_at),s.task_name,location,shift_name ORDER BY work_date DESC")
+                rows = self.db.rows("SELECT date(s.start_at) work_date,s.task_name,COALESCE(s.location_name,s.location_code,'—') location,CASE WHEN CAST(strftime('%H',s.start_at) AS INTEGER) BETWEEN 6 AND 8 THEN 'Shift 1 · Morning' WHEN CAST(strftime('%H',s.start_at) AS INTEGER) BETWEEN 15 AND 20 THEN 'Shift 2 · Evening' ELSE 'Other' END shift_name,SUM(s.booked_count) reserved,SUM((SELECT COUNT(DISTINCT a.source_user_id) FROM attendance_events a WHERE (a.source_shift_id=s.source_shift_id OR a.shift_key=s.shift_key OR a.shift_core_key=s.shift_core_key) AND a.status IN ('present_full','present_partial','in_progress','partial','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل'))) attendance_count,SUM(CASE WHEN s.is_active=1 THEN s.total_capacity-s.booked_count ELSE 0 END) open FROM shifts s WHERE s.canceled_at IS NULL GROUP BY date(s.start_at),s.task_name,location,shift_name ORDER BY work_date DESC")
                 table = None
             if not table:
                 if name not in {"performance", "daily-summary"}:
