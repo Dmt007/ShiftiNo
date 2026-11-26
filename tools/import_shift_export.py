@@ -6,10 +6,15 @@ import argparse
 import hashlib
 import json
 import re
+import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 from openpyxl import load_workbook
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from shiftino_platform.db import Database, dumps, now
 
@@ -114,49 +119,54 @@ def main() -> None:
     for row in db.rows("SELECT source_shift_id,task_name,title,start_at,end_at FROM shifts"):
         cached_shifts[(text(row["task_name"]) or "", text(row["title"]) or "", text(row["start_at"]) or "", text(row["end_at"]) or "")] = row["source_shift_id"]
 
-    for values in rows[1:]:
-        if not values or all(value is None for value in values):
-            continue
-        stats["rows"] += 1
-        get = lambda name: values[index[name]] if index[name] < len(values) else None
-        task, title = text(get("وظیفه")) or "", text(get("عنوان")) or ""
-        start, end = parse_datetime(get("تاریخ و زمان شروع")), parse_datetime(get("تاریخ و زمان پایان"))
-        if not start or not end:
-            continue
-        shift_key = (task, title, start, end)
-        sid = cached_shifts.get(shift_key)
-        if sid:
-            stats["matched_shifts"] += 1
-        else:
-            unmatched["|".join(shift_key)] = {"task": task, "title": title, "start": start, "end": end}
-            stats["unmatched_shifts"] += 1
-            sid = stable("excel-shift", list(shift_key))
-            cached_shifts[shift_key] = sid
-            capacity = int(float(text(get("ظرفیت کل")) or 0)) if "ظرفیت کل" in index else 0
-            active = 1 if text(get("فعال")) in {"بله", "1", "true"} else 0
-            db.conn.execute("""INSERT OR IGNORE INTO shifts(source_shift_id,task_name,title,start_at,end_at,total_capacity,booked_count,is_active,first_seen_at,last_seen_at,source_payload,location_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (sid, task, title, start, end, capacity, 0, active, stamp, stamp, dumps({"source": "shift_export", "task": task, "title": title}), text(get("آدرس"))))
-        uid = text(get("کد پرسنلی")) or text(get("موبایل")) or text(get("نام کامل"))
-        if not uid:
-            continue
-        name, mobile, employee = text(get("نام کامل")), text(get("موبایل")), text(get("کد پرسنلی"))
-        db.conn.execute("""INSERT INTO users(source_user_id,name,mobile,employee_code,first_seen_at,last_seen_at,source_payload) VALUES(?,?,?,?,?,?,?) ON CONFLICT(source_user_id) DO UPDATE SET name=COALESCE(excluded.name,users.name),mobile=COALESCE(excluded.mobile,users.mobile),employee_code=COALESCE(excluded.employee_code,users.employee_code),last_seen_at=excluded.last_seen_at,source_payload=excluded.source_payload""", (uid, name, mobile, employee, stamp, stamp, dumps({"source": "shift_export", "name": name, "mobile": mobile, "employee_code": employee})))
-        reservation_status = text(get("وضعیت رزرو")) or "unknown"
-        normalized_reservation = "canceled" if reservation_status == "لغو شده" else ("pending_payment" if reservation_status == "در انتظار پرداخت" else reservation_status)
-        rid = text(get("شماره رزرو")) or stable("reservation", [sid, uid])
-        db.conn.execute("""INSERT INTO shift_reservations(source_reservation_id,source_shift_id,source_user_id,status,reserved_at,canceled_at,observed_at,source_payload) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_shift_id,source_user_id) DO UPDATE SET source_reservation_id=excluded.source_reservation_id,status=excluded.status,reserved_at=excluded.reserved_at,canceled_at=excluded.canceled_at,observed_at=excluded.observed_at,source_payload=excluded.source_payload""", (rid, sid, uid, normalized_reservation, text(get("تاریخ رزرو")), stamp if normalized_reservation == "canceled" else None, stamp, dumps({"reservation_status_raw": reservation_status, "row": dict(zip(headers, values))})))
-        stats["reservations"] += 1
-        attendance_raw = text(get("وضعیت حضور"))
-        attendance = canonical_attendance(attendance_raw)
-        if attendance_raw:
-            eid = stable("attendance", [sid, uid, attendance_raw, text(get("ساعات حضور"))])
-            db.conn.execute("""INSERT INTO attendance_events(source_event_id,source_user_id,source_shift_id,event_type,event_at,status,observed_at,source_payload) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_event_id) DO UPDATE SET source_user_id=excluded.source_user_id,source_shift_id=excluded.source_shift_id,event_type=excluded.event_type,event_at=excluded.event_at,status=excluded.status,observed_at=excluded.observed_at,source_payload=excluded.source_payload""", (eid, uid, sid, "attendance_status", start, attendance, stamp, dumps({"attendance_status_raw": attendance_raw, "hours_present": text(get("ساعات حضور")), "row": dict(zip(headers, values))})))
-            stats["attendance"] += 1
-            if attendance in {"present_full", "present_partial", "in_progress"}:
-                stats["present"] += 1
-            elif attendance == "absent":
-                stats["absent"] += 1
+    try:
+        for values in rows[1:]:
+            if not values or all(value is None for value in values):
+                continue
+            stats["rows"] += 1
+            get = lambda name: values[index[name]] if index[name] < len(values) else None
+            task, title = text(get("وظیفه")) or "", text(get("عنوان")) or ""
+            start, end = parse_datetime(get("تاریخ و زمان شروع")), parse_datetime(get("تاریخ و زمان پایان"))
+            if not start or not end:
+                continue
+            shift_key = (task, title, start, end)
+            sid = cached_shifts.get(shift_key)
+            if sid:
+                stats["matched_shifts"] += 1
             else:
-                stats["pending"] += 1
+                unmatched["|".join(shift_key)] = {"task": task, "title": title, "start": start, "end": end}
+                stats["unmatched_shifts"] += 1
+                sid = stable("excel-shift", list(shift_key))
+                cached_shifts[shift_key] = sid
+                capacity = int(float(text(get("ظرفیت کل")) or 0)) if "ظرفیت کل" in index else 0
+                active = 1 if text(get("فعال")) in {"بله", "1", "true"} else 0
+                db.conn.execute("""INSERT OR IGNORE INTO shifts(source_shift_id,task_name,title,start_at,end_at,total_capacity,booked_count,is_active,first_seen_at,last_seen_at,source_payload,location_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (sid, task, title, start, end, capacity, 0, active, stamp, stamp, dumps({"source": "shift_export", "task": task, "title": title}), text(get("آدرس"))))
+            uid = text(get("کد پرسنلی")) or text(get("موبایل")) or text(get("نام کامل"))
+            if not uid:
+                continue
+            name, mobile, employee = text(get("نام کامل")), text(get("موبایل")), text(get("کد پرسنلی"))
+            db.conn.execute("""INSERT INTO users(source_user_id,name,mobile,employee_code,first_seen_at,last_seen_at,source_payload) VALUES(?,?,?,?,?,?,?) ON CONFLICT(source_user_id) DO UPDATE SET name=COALESCE(excluded.name,users.name),mobile=COALESCE(excluded.mobile,users.mobile),employee_code=COALESCE(excluded.employee_code,users.employee_code),last_seen_at=excluded.last_seen_at,source_payload=excluded.source_payload""", (uid, name, mobile, employee, stamp, stamp, dumps({"source": "shift_export", "name": name, "mobile": mobile, "employee_code": employee})))
+            reservation_status = text(get("وضعیت رزرو")) or "unknown"
+            normalized_reservation = "canceled" if reservation_status == "لغو شده" else ("pending_payment" if reservation_status == "در انتظار پرداخت" else reservation_status)
+            rid = text(get("شماره رزرو")) or stable("reservation", [sid, uid])
+            db.conn.execute("""INSERT INTO shift_reservations(source_reservation_id,source_shift_id,source_user_id,status,reserved_at,canceled_at,observed_at,source_payload) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_shift_id,source_user_id) DO UPDATE SET source_reservation_id=excluded.source_reservation_id,status=excluded.status,reserved_at=excluded.reserved_at,canceled_at=excluded.canceled_at,observed_at=excluded.observed_at,source_payload=excluded.source_payload""", (rid, sid, uid, normalized_reservation, text(get("تاریخ رزرو")), stamp if normalized_reservation == "canceled" else None, stamp, dumps({"reservation_status_raw": reservation_status, "row": dict(zip(headers, values))})))
+            stats["reservations"] += 1
+            attendance_raw = text(get("وضعیت حضور"))
+            attendance = canonical_attendance(attendance_raw)
+            if attendance_raw:
+                eid = stable("attendance", [sid, uid, attendance_raw, text(get("ساعات حضور"))])
+                db.conn.execute("""INSERT INTO attendance_events(source_event_id,source_user_id,source_shift_id,event_type,event_at,status,observed_at,source_payload) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_event_id) DO UPDATE SET source_user_id=excluded.source_user_id,source_shift_id=excluded.source_shift_id,event_type=excluded.event_type,event_at=excluded.event_at,status=excluded.status,observed_at=excluded.observed_at,source_payload=excluded.source_payload""", (eid, uid, sid, "attendance_status", start, attendance, stamp, dumps({"attendance_status_raw": attendance_raw, "hours_present": text(get("ساعات حضور")), "row": dict(zip(headers, values))})))
+                stats["attendance"] += 1
+                if attendance in {"present_full", "present_partial", "in_progress"}:
+                    stats["present"] += 1
+                elif attendance == "absent":
+                    stats["absent"] += 1
+                else:
+                    stats["pending"] += 1
+    except Exception:
+        db.conn.rollback()
+        db.close()
+        raise
     if unmatched:
         db.issue(None, "warning", "EXCEL_SHIFT_UNMATCHED", "shift_export", None, {"count": len(unmatched), "keys": list(unmatched.values())[:50]})
     db.conn.commit()
