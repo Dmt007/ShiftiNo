@@ -1,5 +1,5 @@
 {
-  "read_at": "2026-11-24T13:58:56.297Z",
+  "read_at": "2026-11-26T13:22:29.623Z",
   "active_groups": [
     {
       "id": "QXjgP5yxmW8",
@@ -26,8 +26,8 @@
       "name": "NewJoiner",
       "description": "14050827",
       "is_active": true,
-      "users_count": 649,
-      "upcoming_shifts_count": 33,
+      "users_count": 676,
+      "upcoming_shifts_count": 18,
       "created_at": "2026-11-19T06:50:35.000000Z",
       "updated_at": "2026-11-19T06:50:35.000000Z"
     },
@@ -37,7 +37,7 @@
       "description": "14050827",
       "is_active": true,
       "users_count": 83,
-      "upcoming_shifts_count": 14,
+      "upcoming_shifts_count": 7,
       "created_at": "2026-11-19T06:49:18.000000Z",
       "updated_at": "2026-11-19T06:49:18.000000Z"
     },
@@ -47,7 +47,7 @@
       "description": "14050827",
       "is_active": true,
       "users_count": 127,
-      "upcoming_shifts_count": 22,
+      "upcoming_shifts_count": 12,
       "created_at": "2026-11-19T06:46:52.000000Z",
       "updated_at": "2026-11-19T06:46:52.000000Z"
     },
@@ -57,7 +57,7 @@
       "description": "14050827",
       "is_active": true,
       "users_count": 115,
-      "upcoming_shifts_count": 18,
+      "upcoming_shifts_count": 10,
       "created_at": "2026-11-19T06:34:23.000000Z",
       "updated_at": "2026-11-19T06:34:23.000000Z"
     },
@@ -67,7 +67,7 @@
       "description": "14050827",
       "is_active": true,
       "users_count": 38,
-      "upcoming_shifts_count": 23,
+      "upcoming_shifts_count": 13,
       "created_at": "2026-11-19T06:34:08.000000Z",
       "updated_at": "2026-11-19T06:34:08.000000Z"
     },
@@ -77,7 +77,7 @@
       "description": "14050827",
       "is_active": true,
       "users_count": 103,
-      "upcoming_shifts_count": 40,
+      "upcoming_shifts_count": 22,
       "created_at": "2026-11-19T06:33:48.000000Z",
       "updated_at": "2026-11-19T06:33:48.000000Z"
     },
@@ -87,12 +87,12 @@
       "description": "14050827",
       "is_active": true,
       "users_count": 256,
-      "upcoming_shifts_count": 40,
+      "upcoming_shifts_count": 22,
       "created_at": "2026-11-19T06:33:19.000000Z",
       "updated_at": "2026-11-19T06:33:19.000000Z"
     }
   ],
-  "users_total": 1718,
+  "users_total": 1745,
   "members": [
     {
       "user_id": "ZG5xApW8gAY",
@@ -190,8 +190,8 @@
       "name": "مبینا فرهادی",
       "mobile": "09385794930",
       "employee_code": "S05011823",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "QXjgP5yxmW8",
       "group_name": "RTS",
@@ -203,8 +203,8 @@
       "name": "مجتبی باستانی مهر",
       "mobile": "09369660777",
       "employee_code": "S05011631",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "QXjgP5yxmW8",
       "group_name": "RTS",
@@ -216,8 +216,8 @@
       "name": "مجتبی هاشمی",
       "mobile": "09197428985",
       "employee_code": "S05011722",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "QXjgP5yxmW8",
       "group_name": "RTS",
@@ -229,8 +229,8 @@
       "name": "محسن رمضانی علیائی",
       "mobile": "09907033183",
       "employee_code": "S05011285",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "QXjgP5yxmW8",
       "group_name": "RTS",
@@ -262,6 +262,19 @@
       "group_name": "NewJoiner",
       "group_is_active": true,
       "added_at": "2026-11-19T06:51:29.000000Z"
+    },
+    {
+      "user_id": "6Oqxnae2gG2",
+      "name": "آرزو مرادی سرونوی",
+      "mobile": "09936332419",
+      "employee_code": "S05011866",
+      "gender": "female",
+      "gender_label": "زن",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
     },
     {
       "user_id": "N6dgY285xvW",
@@ -433,6 +446,19 @@
       "added_at": "2026-11-19T06:51:29.000000Z"
     },
     {
+      "user_id": "QMBJ4L6dJP8",
+      "name": "آرین رضائی",
+      "mobile": "09154531816",
+      "employee_code": "S05011859",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-24T15:49:26.000000Z"
+    },
+    {
       "user_id": "QeMJjlagljP",
       "name": "آرین صادقی احمدآباد",
       "mobile": "09032710469",
@@ -580,8 +606,8 @@
       "name": "ابوالفضل تشکینی",
       "mobile": "09188061641",
       "employee_code": "S05011817",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -684,8 +710,8 @@
       "name": "ابوالفضل طیبی",
       "mobile": "09233950526",
       "employee_code": "S05011351",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -710,8 +736,8 @@
       "name": "ابوالفضل لشگری نژاد",
       "mobile": "09938429332",
       "employee_code": "S05011400",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -743,6 +769,19 @@
       "group_name": "NewJoiner",
       "group_is_active": true,
       "added_at": "2026-11-19T06:51:29.000000Z"
+    },
+    {
+      "user_id": "0M7wvA2ZJVv",
+      "name": "ابوالفضل منظمی کهجوق",
+      "mobile": "09380075345",
+      "employee_code": "S04051401",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
     },
     {
       "user_id": "EPeJ1Q7J2Vd",
@@ -808,6 +847,19 @@
       "group_name": "NewJoiner",
       "group_is_active": true,
       "added_at": "2026-11-19T06:51:29.000000Z"
+    },
+    {
+      "user_id": "mpdwe3m8xEA",
+      "name": "احمدرضا اولاد",
+      "mobile": "09933016260",
+      "employee_code": "S05011881",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
     },
     {
       "user_id": "6bKwKaGxkql",
@@ -888,6 +940,19 @@
       "added_at": "2026-11-19T06:51:29.000000Z"
     },
     {
+      "user_id": "z1lJEob1gWK",
+      "name": "اعظم مرادی",
+      "mobile": "09044119573",
+      "employee_code": "S05011862",
+      "gender": "female",
+      "gender_label": "زن",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-24T15:49:26.000000Z"
+    },
+    {
       "user_id": "eDBg025JEno",
       "name": "افشین کریمی",
       "mobile": "09381828872",
@@ -944,8 +1009,8 @@
       "name": "الهام رایگان",
       "mobile": "09331594978",
       "employee_code": "S05011709",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -1165,8 +1230,8 @@
       "name": "امیر کماسی",
       "mobile": "09306557583",
       "employee_code": "S05011256",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -1204,13 +1269,26 @@
       "name": "امیر محمد حیدرنژاد",
       "mobile": "09910703584",
       "employee_code": "S05011433",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
       "group_is_active": true,
       "added_at": "2026-11-19T06:51:29.000000Z"
+    },
+    {
+      "user_id": "maZJM17VJ9d",
+      "name": "امیر محمد حیدری",
+      "mobile": "09024923151",
+      "employee_code": "S05011858",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-24T15:49:26.000000Z"
     },
     {
       "user_id": "edWg6QZwYMv",
@@ -1308,8 +1386,8 @@
       "name": "امیرحسن یعقوبی",
       "mobile": "09107410476",
       "employee_code": "S05011621",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -1373,8 +1451,8 @@
       "name": "امیرحسین دهقان نژاد دولت آبادی",
       "mobile": "09916780518",
       "employee_code": "S05011031",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -1425,8 +1503,8 @@
       "name": "امیرحسین ضمیری",
       "mobile": "09166477845",
       "employee_code": "S05011088",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -1464,8 +1542,8 @@
       "name": "امیرحسین کرانی",
       "mobile": "09108159848",
       "employee_code": "S05011840",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -1590,6 +1668,19 @@
       "added_at": "2026-11-19T06:51:29.000000Z"
     },
     {
+      "user_id": "EnRgm97YgBX",
+      "name": "امیررضا یوسفی پور",
+      "mobile": "09900261582",
+      "employee_code": "S05011860",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-24T15:49:26.000000Z"
+    },
+    {
       "user_id": "WqQJpqy4wm2",
       "name": "امیرسام ایمانی وثاق",
       "mobile": "09961031024",
@@ -1633,8 +1724,8 @@
       "name": "امیرعلی حلاجی",
       "mobile": "09911134253",
       "employee_code": "S05011227",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -1659,8 +1750,8 @@
       "name": "امیرعلی شهریاری",
       "mobile": "09012250538",
       "employee_code": "S05011623",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -1672,8 +1763,8 @@
       "name": "امیرعلی صالحیان خالدی",
       "mobile": "09194997852",
       "employee_code": "S05011836",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -1720,6 +1811,19 @@
       "added_at": "2026-11-19T06:51:29.000000Z"
     },
     {
+      "user_id": "K7zgyzPvx49",
+      "name": "امیرمحمد ربیعی کنارسری‌",
+      "mobile": "09388818570",
+      "employee_code": "S05011871",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
+    },
+    {
       "user_id": "7ABxNy9kgk8",
       "name": "امیرمحمد فلاح",
       "mobile": "09925757613",
@@ -1746,12 +1850,25 @@
       "added_at": "2026-11-19T06:51:29.000000Z"
     },
     {
+      "user_id": "WyDwoD2DgqZ",
+      "name": "امیرمهدی صادق قمی",
+      "mobile": "09030502752",
+      "employee_code": "S05011856",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-24T15:49:26.000000Z"
+    },
+    {
       "user_id": "7ABxNyvzgk8",
       "name": "امین احدی اردی",
       "mobile": "09391819513",
       "employee_code": "S05011751",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -1763,8 +1880,8 @@
       "name": "امین خرم نژاد",
       "mobile": "09944425054",
       "employee_code": "S05011398",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -1776,8 +1893,8 @@
       "name": "امین کرکی",
       "mobile": "09900451474",
       "employee_code": "S05011397",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -1828,8 +1945,8 @@
       "name": "ایمان ایران فر",
       "mobile": "09397592336",
       "employee_code": "S05011673",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -1854,8 +1971,8 @@
       "name": "بهاره عبادی نسب",
       "mobile": "09037813513",
       "employee_code": "S05011504",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -1893,8 +2010,8 @@
       "name": "بهمن نصیری",
       "mobile": "09377876297",
       "employee_code": "S05011208",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -2127,8 +2244,8 @@
       "name": "پری گودرزوندچگینی",
       "mobile": "09193652303",
       "employee_code": "S05011797",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -2166,8 +2283,8 @@
       "name": "پژمان کتابی",
       "mobile": "09192591527",
       "employee_code": "S05011358",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -2205,8 +2322,8 @@
       "name": "تانیا زارعیان",
       "mobile": "09202263673",
       "employee_code": "S05011852",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -2439,8 +2556,8 @@
       "name": "حسن مسافر",
       "mobile": "09194656202",
       "employee_code": "S05011793",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -2465,8 +2582,8 @@
       "name": "حسین آهنگری",
       "mobile": "09358776883",
       "employee_code": "S05011325",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -2491,8 +2608,8 @@
       "name": "حسین بهلولی",
       "mobile": "09194946963",
       "employee_code": "S05011525",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -2517,8 +2634,8 @@
       "name": "حسین داودبیگی",
       "mobile": "09212352373",
       "employee_code": "S05011294",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -2543,8 +2660,8 @@
       "name": "حسین سبزعلی های یمقانی",
       "mobile": "09102647230",
       "employee_code": "S05011821",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -2673,8 +2790,8 @@
       "name": "حمیدرضا تمیزی",
       "mobile": "09202391625",
       "employee_code": "S05011469",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -2699,8 +2816,8 @@
       "name": "حمیدرضا قنبری راد",
       "mobile": "09915564055",
       "employee_code": "S05011794",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -2751,8 +2868,8 @@
       "name": "دانیال رضائی",
       "mobile": "09184312298",
       "employee_code": "S05011748",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -2777,8 +2894,8 @@
       "name": "دانیال عابدینی",
       "mobile": "09962564765",
       "employee_code": "S05011825",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -2868,8 +2985,8 @@
       "name": "راضیه مصطفی نژاد",
       "mobile": "09039182163",
       "employee_code": "S05011632",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -2985,8 +3102,8 @@
       "name": "رقیه علیپور",
       "mobile": "09376960684",
       "employee_code": "S05011625",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -3063,8 +3180,8 @@
       "name": "زکیه نقدی یزنی",
       "mobile": "09916807174",
       "employee_code": "S05011592",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -3089,8 +3206,8 @@
       "name": "زهرا البوعلی",
       "mobile": "09220426927",
       "employee_code": "S05011246",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -3189,12 +3306,25 @@
       "added_at": "2026-11-19T06:51:29.000000Z"
     },
     {
+      "user_id": "XeLgdOWLwoY",
+      "name": "زهرا دین محمد",
+      "mobile": "09912301360",
+      "employee_code": "S05011857",
+      "gender": "female",
+      "gender_label": "زن",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-24T15:49:26.000000Z"
+    },
+    {
       "user_id": "QXjgPBZeJmW",
       "name": "زهرا زندیه",
       "mobile": "09222401332",
       "employee_code": "S05011596",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -3271,8 +3401,8 @@
       "name": "زهرا قاسمیان",
       "mobile": "09394204149",
       "employee_code": "S05011173",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -3384,6 +3514,19 @@
       "added_at": "2026-11-19T06:51:29.000000Z"
     },
     {
+      "user_id": "WqQJpqYLwm2",
+      "name": "زینب میرزاپور",
+      "mobile": "09961215408",
+      "employee_code": "S05011876",
+      "gender": "female",
+      "gender_label": "زن",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
+    },
+    {
       "user_id": "Aq5x7ZqgYGv",
       "name": "ساحل پرویزی",
       "mobile": "09967606505",
@@ -3408,6 +3551,19 @@
       "group_name": "NewJoiner",
       "group_is_active": true,
       "added_at": "2026-11-19T06:51:29.000000Z"
+    },
+    {
+      "user_id": "eDBg0NR6JEn",
+      "name": "سارا احمدی",
+      "mobile": "09120170571",
+      "employee_code": "S05011868",
+      "gender": "female",
+      "gender_label": "زن",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
     },
     {
       "user_id": "pd1gq8QwALY",
@@ -3583,8 +3739,8 @@
       "name": "سپهر مجیدی افشار",
       "mobile": "09016032751",
       "employee_code": "S05011289",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -3752,8 +3908,8 @@
       "name": "سعید خلیلیان حمزه کلائی",
       "mobile": "09305508633",
       "employee_code": "S05011420",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -3772,6 +3928,19 @@
       "group_name": "NewJoiner",
       "group_is_active": true,
       "added_at": "2026-11-19T06:51:29.000000Z"
+    },
+    {
+      "user_id": "pP7JQA7OJrj",
+      "name": "سعید علی خانی فرادنبه",
+      "mobile": "09106803611",
+      "employee_code": "S05011880",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
     },
     {
       "user_id": "zV1J2drngo0",
@@ -3908,8 +4077,8 @@
       "name": "سید امین الله الهی اطهر",
       "mobile": "09923677670",
       "employee_code": "S05011750",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -3973,8 +4142,8 @@
       "name": "سید محمد سهیل حسینی",
       "mobile": "09038031828",
       "employee_code": "S05011187",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -4047,6 +4216,19 @@
       "added_at": "2026-11-19T06:51:29.000000Z"
     },
     {
+      "user_id": "3vOwrraqwy0",
+      "name": "سیدعلیرضا نقیب زاده",
+      "mobile": "09182993211",
+      "employee_code": "S05011869",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
+    },
+    {
       "user_id": "eQGx5jXkJoB",
       "name": "سیدمحمدحسین میرابوطالبی",
       "mobile": "09022723792",
@@ -4077,8 +4259,8 @@
       "name": "سیده بهار حسینی",
       "mobile": "09029185010",
       "employee_code": "S05011275",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -4168,8 +4350,8 @@
       "name": "سینا جعفرپور حاجلاری",
       "mobile": "09366692597",
       "employee_code": "S05011069",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -4207,8 +4389,8 @@
       "name": "شراره کدفرد",
       "mobile": "09923734542",
       "employee_code": "S05011811",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -4285,8 +4467,8 @@
       "name": "عاطفه قاسمی",
       "mobile": "09194755182",
       "employee_code": "S05011818",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -4467,8 +4649,8 @@
       "name": "عرفان واعظی",
       "mobile": "09222372300",
       "employee_code": "S05011379",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -4480,8 +4662,8 @@
       "name": "عسل عباسعلی زاده کلخوران",
       "mobile": "09966605861",
       "employee_code": "S05011185",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -4506,8 +4688,8 @@
       "name": "عليرضا پوریان",
       "mobile": "09332393624",
       "employee_code": "S05011727",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -4519,8 +4701,8 @@
       "name": "علی آقابیگی كلاكی",
       "mobile": "09918944358",
       "employee_code": "S05011331",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -4597,8 +4779,8 @@
       "name": "علی سوادکوهی",
       "mobile": "09101800682",
       "employee_code": "S05011434",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -4675,8 +4857,8 @@
       "name": "علی کمالی ده آبادی",
       "mobile": "09113897199",
       "employee_code": "S05011624",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -4714,8 +4896,8 @@
       "name": "علی ممشلی",
       "mobile": "09939610413",
       "employee_code": "S05011197",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -4727,8 +4909,8 @@
       "name": "علی موسوی",
       "mobile": "09169669372",
       "employee_code": "S05011576",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -4851,6 +5033,19 @@
       "group_name": "NewJoiner",
       "group_is_active": true,
       "added_at": "2026-11-19T06:51:29.000000Z"
+    },
+    {
+      "user_id": "zM5wLYlRgA3",
+      "name": "علیرضا دلیرجلده‌ باخانی‌",
+      "mobile": "09223042533",
+      "employee_code": "S05011855",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-24T15:49:26.000000Z"
     },
     {
       "user_id": "maZJMRyw9dE",
@@ -5002,7 +5197,7 @@
       "employee_code": "S05011567",
       "gender": "female",
       "gender_label": "زن",
-      "user_is_active": true,
+      "user_is_active": false,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
       "group_is_active": true,
@@ -5052,8 +5247,8 @@
       "name": "فائزه تقی پور ششکلی",
       "mobile": "09930795237",
       "employee_code": "S05011809",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -5139,6 +5334,19 @@
       "added_at": "2026-11-19T06:51:29.000000Z"
     },
     {
+      "user_id": "QeMJjalZxlj",
+      "name": "فاطمه حسن زاده",
+      "mobile": "09058738329",
+      "employee_code": "S05011874",
+      "gender": null,
+      "gender_label": null,
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
+    },
+    {
       "user_id": "3vOwrqzJy0d",
       "name": "فاطمه حسین زاده",
       "mobile": "09220986522",
@@ -5182,8 +5390,8 @@
       "name": "فاطمه رباط جزی",
       "mobile": "09109866680",
       "employee_code": "S05011171",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -5390,8 +5598,8 @@
       "name": "فربد نظامی",
       "mobile": "09199934363",
       "employee_code": "S05011383",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -5416,8 +5624,8 @@
       "name": "فرشاد ناطقی",
       "mobile": "09013204554",
       "employee_code": "S05011670",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -5468,8 +5676,8 @@
       "name": "فیروزه راشدی",
       "mobile": "09198380519",
       "employee_code": "S05011308",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -5477,12 +5685,25 @@
       "added_at": "2026-11-19T06:51:29.000000Z"
     },
     {
+      "user_id": "vyYgWQRXJAq",
+      "name": "قادر محمدی",
+      "mobile": "09125035943",
+      "employee_code": "S05011875",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
+    },
+    {
       "user_id": "10yJDddLJz9",
       "name": "کاظم محمدی سونجی",
       "mobile": "09387137147",
       "employee_code": "S05011526",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -5507,8 +5728,8 @@
       "name": "کسری غروی",
       "mobile": "09198061465",
       "employee_code": "S05011712",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -5637,8 +5858,8 @@
       "name": "لیلا برائی چوبلو",
       "mobile": "09105590542",
       "employee_code": "S05011633",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -5711,6 +5932,19 @@
       "added_at": "2026-11-19T06:51:29.000000Z"
     },
     {
+      "user_id": "blWxGoR7xEO",
+      "name": "مائده محمدیان",
+      "mobile": "09925796319",
+      "employee_code": "S05011854",
+      "gender": "female",
+      "gender_label": "زن",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-24T15:49:26.000000Z"
+    },
+    {
       "user_id": "1eZJ92vMw4o",
       "name": "مائده مرادی",
       "mobile": "09912368673",
@@ -5754,8 +5988,8 @@
       "name": "ماهان فاضلی پیرجیل",
       "mobile": "09359884798",
       "employee_code": "S05011565",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -5832,8 +6066,8 @@
       "name": "مبینا لطیفی نوید",
       "mobile": "09336994194",
       "employee_code": "S05011342",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -5975,8 +6209,8 @@
       "name": "مجتبی باستانی مهر",
       "mobile": "09369660777",
       "employee_code": "S05011631",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -5988,8 +6222,8 @@
       "name": "مجتبی برهانی داریان",
       "mobile": "09109010473",
       "employee_code": "S05011292",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -6001,8 +6235,8 @@
       "name": "مجتبی هاشمی",
       "mobile": "09197428985",
       "employee_code": "S05011722",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -6014,8 +6248,8 @@
       "name": "مجید برنا",
       "mobile": "09356482062",
       "employee_code": "S05011198",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -6127,6 +6361,19 @@
       "added_at": "2026-11-19T06:51:29.000000Z"
     },
     {
+      "user_id": "o8EJz1RRxDe",
+      "name": "محسن محمدی",
+      "mobile": "09231421840",
+      "employee_code": "S05011861",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-24T15:49:26.000000Z"
+    },
+    {
       "user_id": "3vOwrEPJy0d",
       "name": "محمد آجورلو",
       "mobile": "09350600515",
@@ -6157,8 +6404,8 @@
       "name": "محمد امین روزبهانی",
       "mobile": "09395190026",
       "employee_code": "S05011808",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -6222,8 +6469,8 @@
       "name": "محمد پارسا کرمی زرندی",
       "mobile": "09198959719",
       "employee_code": "S05011640",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -6248,8 +6495,8 @@
       "name": "محمد جواد صدیقی پاشاکی",
       "mobile": "09197085350",
       "employee_code": "S05011441",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -6281,6 +6528,19 @@
       "group_name": "NewJoiner",
       "group_is_active": true,
       "added_at": "2026-11-19T06:51:29.000000Z"
+    },
+    {
+      "user_id": "XNlJVWmKw3B",
+      "name": "محمد حسین پور",
+      "mobile": "09388831174",
+      "employee_code": "S03120156",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
     },
     {
       "user_id": "o8EJz6RJDel",
@@ -6352,8 +6612,8 @@
       "name": "محمد رضا اسمعیلی راد",
       "mobile": "09377680577",
       "employee_code": "S05011386",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -6456,8 +6716,8 @@
       "name": "محمد طاها رضاقلی",
       "mobile": "09020596022",
       "employee_code": "S05011270",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -6547,8 +6807,8 @@
       "name": "محمد کیاوش کوکبی",
       "mobile": "09129306846",
       "employee_code": "S05011457",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -6638,8 +6898,8 @@
       "name": "محمد مهدی رحیمی لیندی",
       "mobile": "09387830108",
       "employee_code": "S05011307",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -6729,8 +6989,8 @@
       "name": "محمدامین اللهیاری",
       "mobile": "09215161312",
       "employee_code": "S05011664",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -6742,8 +7002,8 @@
       "name": "محمدامین رحمتی",
       "mobile": "09184866959",
       "employee_code": "S05011749",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -6820,8 +7080,8 @@
       "name": "محمدحسن سوری",
       "mobile": "09938220394",
       "employee_code": "S05011497",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -6898,8 +7158,8 @@
       "name": "محمدحسین طاهری",
       "mobile": "09196874357",
       "employee_code": "S05011842",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -6924,8 +7184,8 @@
       "name": "محمدرضا حبیب زاده",
       "mobile": "09109670673",
       "employee_code": "S05011810",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -6989,8 +7249,8 @@
       "name": "محمد‌سعید مسگرسرکلا",
       "mobile": "09364535807",
       "employee_code": "S05011149",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -7028,8 +7288,8 @@
       "name": "محمدطاها مولائی",
       "mobile": "09961573874",
       "employee_code": "S05011844",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -7102,6 +7362,19 @@
       "added_at": "2026-11-19T14:49:51.000000Z"
     },
     {
+      "user_id": "10yJDdB6Jz9",
+      "name": "محمدمهدی جهانشاهی نسب",
+      "mobile": "09347688699",
+      "employee_code": "S05011865",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
+    },
+    {
       "user_id": "6OqxnE7gG2Z",
       "name": "محمدمهدی شصتی کریمی",
       "mobile": "09908400692",
@@ -7134,7 +7407,7 @@
       "employee_code": "S05011695",
       "gender": "male",
       "gender_label": "مرد",
-      "user_is_active": true,
+      "user_is_active": false,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
       "group_is_active": true,
@@ -7145,13 +7418,26 @@
       "name": "محمدمهدی غلامرضازاده بهمن آباد",
       "mobile": "09130056935",
       "employee_code": "S05011669",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
       "group_is_active": true,
       "added_at": "2026-11-19T06:51:29.000000Z"
+    },
+    {
+      "user_id": "8byxkke2x4W",
+      "name": "محمدمهدی قلندرآیش",
+      "mobile": "09120163886",
+      "employee_code": "S05011870",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
     },
     {
       "user_id": "8yPwBm2JvOB",
@@ -7193,6 +7479,19 @@
       "added_at": "2026-11-19T06:51:29.000000Z"
     },
     {
+      "user_id": "zV1J2dRAgo0",
+      "name": "مرتضی نیرپارچین",
+      "mobile": "09371006674",
+      "employee_code": "S05011879",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
+    },
+    {
       "user_id": "blWxGEewEOX",
       "name": "مرجان خدمتی جمال آباد",
       "mobile": "09923146802",
@@ -7210,8 +7509,8 @@
       "name": "مرجان فکوری نسب",
       "mobile": "09128045220",
       "employee_code": "S05011508",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -7236,8 +7535,8 @@
       "name": "مریم حقی",
       "mobile": "09366798978",
       "employee_code": "S05011711",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -7373,6 +7672,19 @@
       "group_name": "NewJoiner",
       "group_is_active": true,
       "added_at": "2026-11-19T06:51:29.000000Z"
+    },
+    {
+      "user_id": "pd1gq02VwAL",
+      "name": "مسعود حسین پور",
+      "mobile": "09107433483",
+      "employee_code": "S05011878",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
     },
     {
       "user_id": "N6dgY25QxvW",
@@ -7548,8 +7860,8 @@
       "name": "منیژه خزایی",
       "mobile": "09058766798",
       "employee_code": "S05011547",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -7678,8 +7990,8 @@
       "name": "مهدی زاهد",
       "mobile": "09127792837",
       "employee_code": "S05011394",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -7763,6 +8075,19 @@
       "group_name": "NewJoiner",
       "group_is_active": true,
       "added_at": "2026-11-19T06:51:29.000000Z"
+    },
+    {
+      "user_id": "Yd1JlB9Dg68",
+      "name": "مهدی کمندلو",
+      "mobile": "09916869485",
+      "employee_code": "S05011863",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": false,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-24T15:49:26.000000Z"
     },
     {
       "user_id": "jVvgbyqjwpZ",
@@ -7986,6 +8311,19 @@
       "added_at": "2026-11-19T06:51:29.000000Z"
     },
     {
+      "user_id": "7ABxNyYkgk8",
+      "name": "میثم شریفی ریگی",
+      "mobile": "09336051024",
+      "employee_code": "S05011882",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-25T15:53:18.000000Z"
+    },
+    {
       "user_id": "7ABxNyoLgk8",
       "name": "میثم شمسی پيرنق",
       "mobile": "09233447975",
@@ -8042,8 +8380,8 @@
       "name": "میرحسن رمضانزاده مقری",
       "mobile": "09127929575",
       "employee_code": "S05011577",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -8107,8 +8445,8 @@
       "name": "میلاد غفرانی ینگجه",
       "mobile": "09381884375",
       "employee_code": "S05011435",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -8211,8 +8549,8 @@
       "name": "نرگس خاذه",
       "mobile": "09379908032",
       "employee_code": "S05011456",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -8231,6 +8569,19 @@
       "group_name": "NewJoiner",
       "group_is_active": true,
       "added_at": "2026-11-19T06:51:29.000000Z"
+    },
+    {
+      "user_id": "8yPwBpRyxvO",
+      "name": "نرگس یعقوبخانی",
+      "mobile": "09059578810",
+      "employee_code": "S05011853",
+      "gender": "female",
+      "gender_label": "زن",
+      "user_is_active": true,
+      "group_id": "klvwRZMwA5Y",
+      "group_name": "NewJoiner",
+      "group_is_active": true,
+      "added_at": "2026-11-24T15:49:26.000000Z"
     },
     {
       "user_id": "QeMJjaQ8xlj",
@@ -8523,8 +8874,8 @@
       "name": "ولی زارع ینگجه",
       "mobile": "09028039924",
       "employee_code": "S05011186",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -8614,8 +8965,8 @@
       "name": "یاشار توفیقی بخشایش",
       "mobile": "09105340141",
       "employee_code": "S05011798",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "klvwRZMwA5Y",
       "group_name": "NewJoiner",
@@ -8705,8 +9056,8 @@
       "name": "آیدا شفقتی شمس‌ ‌آباد",
       "mobile": "09392366549",
       "employee_code": "S05011459",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "6bKwKLegkql",
       "group_name": "FCNewJoiner",
@@ -8913,8 +9264,8 @@
       "name": "زهرا غیوری امراله",
       "mobile": "09938084154",
       "employee_code": "S05011339",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "6bKwKLegkql",
       "group_name": "FCNewJoiner",
@@ -8965,8 +9316,8 @@
       "name": "سارا شهبازی كردلر",
       "mobile": "09010713554",
       "employee_code": "S05011496",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "6bKwKLegkql",
       "group_name": "FCNewJoiner",
@@ -9108,8 +9459,8 @@
       "name": "عارف پورمحمدچوبری",
       "mobile": "09108664649",
       "employee_code": "S05011458",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "6bKwKLegkql",
       "group_name": "FCNewJoiner",
@@ -9212,8 +9563,8 @@
       "name": "فاطمه زهرا ناصری",
       "mobile": "09384969803",
       "employee_code": "S05011322",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "6bKwKLegkql",
       "group_name": "FCNewJoiner",
@@ -9303,8 +9654,8 @@
       "name": "مبینا ظریف غازانی",
       "mobile": "09337591674",
       "employee_code": "S05011395",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "6bKwKLegkql",
       "group_name": "FCNewJoiner",
@@ -9381,8 +9732,8 @@
       "name": "محمدرضا طلوع",
       "mobile": "09909041241",
       "employee_code": "S04022625",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "6bKwKLegkql",
       "group_name": "FCNewJoiner",
@@ -9394,8 +9745,8 @@
       "name": "محمدرضا نجفلو",
       "mobile": "09192936478",
       "employee_code": "S05011365",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "6bKwKLegkql",
       "group_name": "FCNewJoiner",
@@ -9446,8 +9797,8 @@
       "name": "مریم قاسمی ناولیقی",
       "mobile": "09305352693",
       "employee_code": "S05011354",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "6bKwKLegkql",
       "group_name": "FCNewJoiner",
@@ -9459,8 +9810,8 @@
       "name": "مریم لک علی آباد",
       "mobile": "09167067197",
       "employee_code": "S05011507",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "6bKwKLegkql",
       "group_name": "FCNewJoiner",
@@ -9472,8 +9823,8 @@
       "name": "مریم محمدی دره میانه",
       "mobile": "09222184215",
       "employee_code": "S05011591",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "6bKwKLegkql",
       "group_name": "FCNewJoiner",
@@ -9537,8 +9888,8 @@
       "name": "مهدی یعقوبی",
       "mobile": "09395237299",
       "employee_code": "S05011382",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "6bKwKLegkql",
       "group_name": "FCNewJoiner",
@@ -9563,8 +9914,8 @@
       "name": "مهران درستکار سرابی",
       "mobile": "09377737988",
       "employee_code": "S05011327",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "6bKwKLegkql",
       "group_name": "FCNewJoiner",
@@ -9771,8 +10122,8 @@
       "name": "آتنا کلائی",
       "mobile": "09210042352",
       "employee_code": "S05011183",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "7ABxN5Dgk8m",
       "group_name": "FCLowPerformer",
@@ -9784,8 +10135,8 @@
       "name": "آوا اسکندری قرقانی",
       "mobile": "09967766124",
       "employee_code": "S05011340",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "7ABxN5Dgk8m",
       "group_name": "FCLowPerformer",
@@ -9875,8 +10226,8 @@
       "name": "الناز بشیرلیلان",
       "mobile": "09304144215",
       "employee_code": "S05011462",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "7ABxN5Dgk8m",
       "group_name": "FCLowPerformer",
@@ -10200,8 +10551,8 @@
       "name": "رضوان محمودپور",
       "mobile": "09390628733",
       "employee_code": "S05011409",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "group_id": "7ABxN5Dgk8m",
       "group_name": "FCLowPerformer",
@@ -10369,8 +10720,8 @@
       "name": "سحر ذوالفقاری نسب",
       "mobile": "09304474405",
       "employee_code": "S04030633",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "7ABxN5Dgk8m",
       "group_name": "FCLowPerformer",
@@ -11108,7 +11459,7 @@
     {
       "user_id": "pP7JQl0xrjd",
       "name": "مرضیه یوسفی چولو",
-      "mobile": "09366804689",
+      "mobile": "09129510278",
       "employee_code": "S04030645",
       "gender": "female",
       "gender_label": "زن",
@@ -11851,8 +12202,8 @@
       "name": "زینب حسین پور",
       "mobile": "09903175168",
       "employee_code": "S05011175",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "pd1gqDQwALY",
       "group_name": "FCHighPerformer",
@@ -12917,8 +13268,8 @@
       "name": "آراد جعفری قاسمی",
       "mobile": "09051596435",
       "employee_code": "S05011452",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "WqQJpvpgm26",
       "group_name": "DispatchNewJoiner",
@@ -12969,8 +13320,8 @@
       "name": "امیرحسین تقدسی",
       "mobile": "09368939415",
       "employee_code": "S05011432",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "WqQJpvpgm26",
       "group_name": "DispatchNewJoiner",
@@ -13060,8 +13411,8 @@
       "name": "پارسا ایزدپناه بوسجین",
       "mobile": "09217067370",
       "employee_code": "S05011603",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "WqQJpvpgm26",
       "group_name": "DispatchNewJoiner",
@@ -13138,8 +13489,8 @@
       "name": "شهریار محبیان",
       "mobile": "09012874498",
       "employee_code": "S05011237",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "WqQJpvpgm26",
       "group_name": "DispatchNewJoiner",
@@ -13190,8 +13541,8 @@
       "name": "ماهان علی نسب ثانی آبادی",
       "mobile": "09041105756",
       "employee_code": "S05011465",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "WqQJpvpgm26",
       "group_name": "DispatchNewJoiner",
@@ -13216,8 +13567,8 @@
       "name": "محمد مهدی اسمعیل یان مارالان",
       "mobile": "09198691375",
       "employee_code": "S05011444",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "WqQJpvpgm26",
       "group_name": "DispatchNewJoiner",
@@ -13307,8 +13658,8 @@
       "name": "محمود اعوری دوغائی",
       "mobile": "09362166579",
       "employee_code": "S05011662",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "WqQJpvpgm26",
       "group_name": "DispatchNewJoiner",
@@ -13333,8 +13684,8 @@
       "name": "مهدی رستمی",
       "mobile": "09918655261",
       "employee_code": "S05011341",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "WqQJpvpgm26",
       "group_name": "DispatchNewJoiner",
@@ -13658,8 +14009,8 @@
       "name": "امیرحسین نمازی سورکوهی",
       "mobile": "09909392554",
       "employee_code": "S05011228",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -13697,8 +14048,8 @@
       "name": "امیرعلی ترابی ترک آباد",
       "mobile": "09109097335",
       "employee_code": "S05011048",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -13957,8 +14308,8 @@
       "name": "حسین محمودنژاد",
       "mobile": "09128111197",
       "employee_code": "S05011248",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -13970,8 +14321,8 @@
       "name": "خالد خضرنژاد",
       "mobile": "09904415182",
       "employee_code": "S04011371",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -14113,8 +14464,8 @@
       "name": "طاها حقانی نژاد",
       "mobile": "09108355015",
       "employee_code": "S05011326",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -14152,8 +14503,8 @@
       "name": "عرفان اعتدالی شکارسرائی",
       "mobile": "09036325730",
       "employee_code": "S05011224",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -14204,8 +14555,8 @@
       "name": "علی خسروخانی",
       "mobile": "09908403055",
       "employee_code": "S05011378",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -14269,8 +14620,8 @@
       "name": "فرزاد ابراهیم یزدی",
       "mobile": "09939072779",
       "employee_code": "S05011293",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -14321,8 +14672,8 @@
       "name": "محسن خسروخانی",
       "mobile": "09038933541",
       "employee_code": "S05011290",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -14334,8 +14685,8 @@
       "name": "محسن رمضانی علیائی",
       "mobile": "09907033183",
       "employee_code": "S05011285",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -14386,8 +14737,8 @@
       "name": "محمد شفقی زاده",
       "mobile": "09195769320",
       "employee_code": "S05011436",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -14399,8 +14750,8 @@
       "name": "محمد عزیزیان شریف آباد",
       "mobile": "09924698728",
       "employee_code": "S05011396",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -14490,8 +14841,8 @@
       "name": "محمد مهدی برزگر",
       "mobile": "09035704984",
       "employee_code": "S05011021",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -14568,8 +14919,8 @@
       "name": "محمدرضا شیرازی",
       "mobile": "09903935468",
       "employee_code": "S05011531",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -14698,8 +15049,8 @@
       "name": "مهدی نباتی",
       "mobile": "09910422916",
       "employee_code": "S05011235",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -14711,8 +15062,8 @@
       "name": "مهراد هاشمی",
       "mobile": "09355527261",
       "employee_code": "S05011157",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "vyYgWVnwAqO",
       "group_name": "DispatchLowPerformer",
@@ -14763,8 +15114,8 @@
       "name": "آرمین بهروزی فخر",
       "mobile": "09056161784",
       "employee_code": "S05011066",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "QeMJjdLgljP",
       "group_name": "DispatchHighPerformer",
@@ -14789,8 +15140,8 @@
       "name": "آریا چوبکی",
       "mobile": "09966949398",
       "employee_code": "S05011178",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "QeMJjdLgljP",
       "group_name": "DispatchHighPerformer",
@@ -15023,8 +15374,8 @@
       "name": "امیر حسین قهرمان نژادتیتکانلو",
       "mobile": "09389416640",
       "employee_code": "S05011130",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "QeMJjdLgljP",
       "group_name": "DispatchHighPerformer",
@@ -15439,8 +15790,8 @@
       "name": "امیرعلی خلیل بکلوی دیزجی",
       "mobile": "09054629870",
       "employee_code": "S05011238",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "QeMJjdLgljP",
       "group_name": "DispatchHighPerformer",
@@ -15452,8 +15803,8 @@
       "name": "امیرعلی زنده‌دل",
       "mobile": "09967222673",
       "employee_code": "S05011148",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "QeMJjdLgljP",
       "group_name": "DispatchHighPerformer",
@@ -15491,8 +15842,8 @@
       "name": "امیرمهدی بیگدلو",
       "mobile": "09212786179",
       "employee_code": "S05011078",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "QeMJjdLgljP",
       "group_name": "DispatchHighPerformer",
@@ -16297,8 +16648,8 @@
       "name": "صادق ابوالحسنی",
       "mobile": "09369527375",
       "employee_code": "S05011174",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "QeMJjdLgljP",
       "group_name": "DispatchHighPerformer",
@@ -16427,8 +16778,8 @@
       "name": "عطا عزیزی",
       "mobile": "09387080493",
       "employee_code": "S05011110",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "QeMJjdLgljP",
       "group_name": "DispatchHighPerformer",
@@ -16661,8 +17012,8 @@
       "name": "علی نادری",
       "mobile": "09043969457",
       "employee_code": "S05011236",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "QeMJjdLgljP",
       "group_name": "DispatchHighPerformer",
@@ -17181,8 +17532,8 @@
       "name": "محمد سجاد باقی",
       "mobile": "09137157701",
       "employee_code": "S05011207",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "group_id": "QeMJjdLgljP",
       "group_name": "DispatchHighPerformer",
@@ -17298,8 +17649,8 @@
       "name": "محمد مهدی سلاطینی اسلامیه",
       "mobile": "09920423747",
       "employee_code": "S05011054",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "group_id": "QeMJjdLgljP",
       "group_name": "DispatchHighPerformer",
@@ -18211,8 +18562,8 @@
       "name": "مبینا فرهادی",
       "mobile": "09385794930",
       "employee_code": "S05011823",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -18228,8 +18579,8 @@
       "name": "مجتبی باستانی مهر",
       "mobile": "09369660777",
       "employee_code": "S05011631",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -18251,8 +18602,8 @@
       "name": "مجتبی هاشمی",
       "mobile": "09197428985",
       "employee_code": "S05011722",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -18274,8 +18625,8 @@
       "name": "محسن رمضانی علیائی",
       "mobile": "09907033183",
       "employee_code": "S05011285",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -18323,6 +18674,23 @@
           "group_name": "NewJoiner",
           "group_is_active": true,
           "added_at": "2026-11-19T06:51:29.000000Z"
+        }
+      ]
+    },
+    {
+      "user_id": "6Oqxnae2gG2",
+      "name": "آرزو مرادی سرونوی",
+      "mobile": "09936332419",
+      "employee_code": "S05011866",
+      "gender": "female",
+      "gender_label": "زن",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
         }
       ]
     },
@@ -18548,6 +18916,23 @@
       ]
     },
     {
+      "user_id": "QMBJ4L6dJP8",
+      "name": "آرین رضائی",
+      "mobile": "09154531816",
+      "employee_code": "S05011859",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-24T15:49:26.000000Z"
+        }
+      ]
+    },
+    {
       "user_id": "QeMJjlagljP",
       "name": "آرین صادقی احمدآباد",
       "mobile": "09032710469",
@@ -18739,8 +19124,8 @@
       "name": "ابوالفضل تشکینی",
       "mobile": "09188061641",
       "employee_code": "S05011817",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -18875,8 +19260,8 @@
       "name": "ابوالفضل طیبی",
       "mobile": "09233950526",
       "employee_code": "S05011351",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -18909,8 +19294,8 @@
       "name": "ابوالفضل لشگری نژاد",
       "mobile": "09938429332",
       "employee_code": "S05011400",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -18952,6 +19337,23 @@
           "group_name": "NewJoiner",
           "group_is_active": true,
           "added_at": "2026-11-19T06:51:29.000000Z"
+        }
+      ]
+    },
+    {
+      "user_id": "0M7wvA2ZJVv",
+      "name": "ابوالفضل منظمی کهجوق",
+      "mobile": "09380075345",
+      "employee_code": "S04051401",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
         }
       ]
     },
@@ -19037,6 +19439,23 @@
           "group_name": "NewJoiner",
           "group_is_active": true,
           "added_at": "2026-11-19T06:51:29.000000Z"
+        }
+      ]
+    },
+    {
+      "user_id": "mpdwe3m8xEA",
+      "name": "احمدرضا اولاد",
+      "mobile": "09933016260",
+      "employee_code": "S05011881",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
         }
       ]
     },
@@ -19143,6 +19562,23 @@
       ]
     },
     {
+      "user_id": "z1lJEob1gWK",
+      "name": "اعظم مرادی",
+      "mobile": "09044119573",
+      "employee_code": "S05011862",
+      "gender": "female",
+      "gender_label": "زن",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-24T15:49:26.000000Z"
+        }
+      ]
+    },
+    {
       "user_id": "eDBg025JEno",
       "name": "افشین کریمی",
       "mobile": "09381828872",
@@ -19215,8 +19651,8 @@
       "name": "الهام رایگان",
       "mobile": "09331594978",
       "employee_code": "S05011709",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -19504,8 +19940,8 @@
       "name": "امیر کماسی",
       "mobile": "09306557583",
       "employee_code": "S05011256",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -19555,8 +19991,8 @@
       "name": "امیر محمد حیدرنژاد",
       "mobile": "09910703584",
       "employee_code": "S05011433",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -19564,6 +20000,23 @@
           "group_name": "NewJoiner",
           "group_is_active": true,
           "added_at": "2026-11-19T06:51:29.000000Z"
+        }
+      ]
+    },
+    {
+      "user_id": "maZJM17VJ9d",
+      "name": "امیر محمد حیدری",
+      "mobile": "09024923151",
+      "employee_code": "S05011858",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-24T15:49:26.000000Z"
         }
       ]
     },
@@ -19691,8 +20144,8 @@
       "name": "امیرحسن یعقوبی",
       "mobile": "09107410476",
       "employee_code": "S05011621",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -19776,8 +20229,8 @@
       "name": "امیرحسین دهقان نژاد دولت آبادی",
       "mobile": "09916780518",
       "employee_code": "S05011031",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -19844,8 +20297,8 @@
       "name": "امیرحسین ضمیری",
       "mobile": "09166477845",
       "employee_code": "S05011088",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -19895,8 +20348,8 @@
       "name": "امیرحسین کرانی",
       "mobile": "09108159848",
       "employee_code": "S05011840",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -20061,6 +20514,23 @@
       ]
     },
     {
+      "user_id": "EnRgm97YgBX",
+      "name": "امیررضا یوسفی پور",
+      "mobile": "09900261582",
+      "employee_code": "S05011860",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-24T15:49:26.000000Z"
+        }
+      ]
+    },
+    {
       "user_id": "WqQJpqy4wm2",
       "name": "امیرسام ایمانی وثاق",
       "mobile": "09961031024",
@@ -20116,8 +20586,8 @@
       "name": "امیرعلی حلاجی",
       "mobile": "09911134253",
       "employee_code": "S05011227",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -20150,8 +20620,8 @@
       "name": "امیرعلی شهریاری",
       "mobile": "09012250538",
       "employee_code": "S05011623",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -20167,8 +20637,8 @@
       "name": "امیرعلی صالحیان خالدی",
       "mobile": "09194997852",
       "employee_code": "S05011836",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -20231,6 +20701,23 @@
       ]
     },
     {
+      "user_id": "K7zgyzPvx49",
+      "name": "امیرمحمد ربیعی کنارسری‌",
+      "mobile": "09388818570",
+      "employee_code": "S05011871",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
+        }
+      ]
+    },
+    {
       "user_id": "7ABxNy9kgk8",
       "name": "امیرمحمد فلاح",
       "mobile": "09925757613",
@@ -20265,12 +20752,29 @@
       ]
     },
     {
+      "user_id": "WyDwoD2DgqZ",
+      "name": "امیرمهدی صادق قمی",
+      "mobile": "09030502752",
+      "employee_code": "S05011856",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-24T15:49:26.000000Z"
+        }
+      ]
+    },
+    {
       "user_id": "7ABxNyvzgk8",
       "name": "امین احدی اردی",
       "mobile": "09391819513",
       "employee_code": "S05011751",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -20286,8 +20790,8 @@
       "name": "امین خرم نژاد",
       "mobile": "09944425054",
       "employee_code": "S05011398",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -20303,8 +20807,8 @@
       "name": "امین کرکی",
       "mobile": "09900451474",
       "employee_code": "S05011397",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -20371,8 +20875,8 @@
       "name": "ایمان ایران فر",
       "mobile": "09397592336",
       "employee_code": "S05011673",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -20405,8 +20909,8 @@
       "name": "بهاره عبادی نسب",
       "mobile": "09037813513",
       "employee_code": "S05011504",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -20456,8 +20960,8 @@
       "name": "بهمن نصیری",
       "mobile": "09377876297",
       "employee_code": "S05011208",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -20762,8 +21266,8 @@
       "name": "پری گودرزوندچگینی",
       "mobile": "09193652303",
       "employee_code": "S05011797",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -20813,8 +21317,8 @@
       "name": "پژمان کتابی",
       "mobile": "09192591527",
       "employee_code": "S05011358",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -20864,8 +21368,8 @@
       "name": "تانیا زارعیان",
       "mobile": "09202263673",
       "employee_code": "S05011852",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -21170,8 +21674,8 @@
       "name": "حسن مسافر",
       "mobile": "09194656202",
       "employee_code": "S05011793",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -21204,8 +21708,8 @@
       "name": "حسین آهنگری",
       "mobile": "09358776883",
       "employee_code": "S05011325",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -21238,8 +21742,8 @@
       "name": "حسین بهلولی",
       "mobile": "09194946963",
       "employee_code": "S05011525",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -21272,8 +21776,8 @@
       "name": "حسین داودبیگی",
       "mobile": "09212352373",
       "employee_code": "S05011294",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -21306,8 +21810,8 @@
       "name": "حسین سبزعلی های یمقانی",
       "mobile": "09102647230",
       "employee_code": "S05011821",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -21476,8 +21980,8 @@
       "name": "حمیدرضا تمیزی",
       "mobile": "09202391625",
       "employee_code": "S05011469",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -21510,8 +22014,8 @@
       "name": "حمیدرضا قنبری راد",
       "mobile": "09915564055",
       "employee_code": "S05011794",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -21578,8 +22082,8 @@
       "name": "دانیال رضائی",
       "mobile": "09184312298",
       "employee_code": "S05011748",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -21612,8 +22116,8 @@
       "name": "دانیال عابدینی",
       "mobile": "09962564765",
       "employee_code": "S05011825",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -21731,8 +22235,8 @@
       "name": "راضیه مصطفی نژاد",
       "mobile": "09039182163",
       "employee_code": "S05011632",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -21884,8 +22388,8 @@
       "name": "رقیه علیپور",
       "mobile": "09376960684",
       "employee_code": "S05011625",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -21986,8 +22490,8 @@
       "name": "زکیه نقدی یزنی",
       "mobile": "09916807174",
       "employee_code": "S05011592",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -22020,8 +22524,8 @@
       "name": "زهرا البوعلی",
       "mobile": "09220426927",
       "employee_code": "S05011246",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -22152,12 +22656,29 @@
       ]
     },
     {
+      "user_id": "XeLgdOWLwoY",
+      "name": "زهرا دین محمد",
+      "mobile": "09912301360",
+      "employee_code": "S05011857",
+      "gender": "female",
+      "gender_label": "زن",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-24T15:49:26.000000Z"
+        }
+      ]
+    },
+    {
       "user_id": "QXjgPBZeJmW",
       "name": "زهرا زندیه",
       "mobile": "09222401332",
       "employee_code": "S05011596",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -22258,8 +22779,8 @@
       "name": "زهرا قاسمیان",
       "mobile": "09394204149",
       "employee_code": "S05011173",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -22407,6 +22928,23 @@
       ]
     },
     {
+      "user_id": "WqQJpqYLwm2",
+      "name": "زینب میرزاپور",
+      "mobile": "09961215408",
+      "employee_code": "S05011876",
+      "gender": "female",
+      "gender_label": "زن",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
+        }
+      ]
+    },
+    {
       "user_id": "Aq5x7ZqgYGv",
       "name": "ساحل پرویزی",
       "mobile": "09967606505",
@@ -22437,6 +22975,23 @@
           "group_name": "NewJoiner",
           "group_is_active": true,
           "added_at": "2026-11-19T06:51:29.000000Z"
+        }
+      ]
+    },
+    {
+      "user_id": "eDBg0NR6JEn",
+      "name": "سارا احمدی",
+      "mobile": "09120170571",
+      "employee_code": "S05011868",
+      "gender": "female",
+      "gender_label": "زن",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
         }
       ]
     },
@@ -22666,8 +23221,8 @@
       "name": "سپهر مجیدی افشار",
       "mobile": "09016032751",
       "employee_code": "S05011289",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -22887,8 +23442,8 @@
       "name": "سعید خلیلیان حمزه کلائی",
       "mobile": "09305508633",
       "employee_code": "S05011420",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -22913,6 +23468,23 @@
           "group_name": "NewJoiner",
           "group_is_active": true,
           "added_at": "2026-11-19T06:51:29.000000Z"
+        }
+      ]
+    },
+    {
+      "user_id": "pP7JQA7OJrj",
+      "name": "سعید علی خانی فرادنبه",
+      "mobile": "09106803611",
+      "employee_code": "S05011880",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
         }
       ]
     },
@@ -23091,8 +23663,8 @@
       "name": "سید امین الله الهی اطهر",
       "mobile": "09923677670",
       "employee_code": "S05011750",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -23176,8 +23748,8 @@
       "name": "سید محمد سهیل حسینی",
       "mobile": "09038031828",
       "employee_code": "S05011187",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -23274,6 +23846,23 @@
       ]
     },
     {
+      "user_id": "3vOwrraqwy0",
+      "name": "سیدعلیرضا نقیب زاده",
+      "mobile": "09182993211",
+      "employee_code": "S05011869",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
+        }
+      ]
+    },
+    {
       "user_id": "eQGx5jXkJoB",
       "name": "سیدمحمدحسین میرابوطالبی",
       "mobile": "09022723792",
@@ -23312,8 +23901,8 @@
       "name": "سیده بهار حسینی",
       "mobile": "09029185010",
       "employee_code": "S05011275",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -23431,8 +24020,8 @@
       "name": "سینا جعفرپور حاجلاری",
       "mobile": "09366692597",
       "employee_code": "S05011069",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -23482,8 +24071,8 @@
       "name": "شراره کدفرد",
       "mobile": "09923734542",
       "employee_code": "S05011811",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -23584,8 +24173,8 @@
       "name": "عاطفه قاسمی",
       "mobile": "09194755182",
       "employee_code": "S05011818",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -23822,8 +24411,8 @@
       "name": "عرفان واعظی",
       "mobile": "09222372300",
       "employee_code": "S05011379",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -23839,8 +24428,8 @@
       "name": "عسل عباسعلی زاده کلخوران",
       "mobile": "09966605861",
       "employee_code": "S05011185",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -23873,8 +24462,8 @@
       "name": "عليرضا پوریان",
       "mobile": "09332393624",
       "employee_code": "S05011727",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -23890,8 +24479,8 @@
       "name": "علی آقابیگی كلاكی",
       "mobile": "09918944358",
       "employee_code": "S05011331",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -23992,8 +24581,8 @@
       "name": "علی سوادکوهی",
       "mobile": "09101800682",
       "employee_code": "S05011434",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -24094,8 +24683,8 @@
       "name": "علی کمالی ده آبادی",
       "mobile": "09113897199",
       "employee_code": "S05011624",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -24145,8 +24734,8 @@
       "name": "علی ممشلی",
       "mobile": "09939610413",
       "employee_code": "S05011197",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -24162,8 +24751,8 @@
       "name": "علی موسوی",
       "mobile": "09169669372",
       "employee_code": "S05011576",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -24324,6 +24913,23 @@
           "group_name": "NewJoiner",
           "group_is_active": true,
           "added_at": "2026-11-19T06:51:29.000000Z"
+        }
+      ]
+    },
+    {
+      "user_id": "zM5wLYlRgA3",
+      "name": "علیرضا دلیرجلده‌ باخانی‌",
+      "mobile": "09223042533",
+      "employee_code": "S05011855",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-24T15:49:26.000000Z"
         }
       ]
     },
@@ -24521,7 +25127,7 @@
       "employee_code": "S05011567",
       "gender": "female",
       "gender_label": "زن",
-      "user_is_active": true,
+      "user_is_active": false,
       "groups": [
         {
           "group_id": "klvwRZMwA5Y",
@@ -24587,8 +25193,8 @@
       "name": "فائزه تقی پور ششکلی",
       "mobile": "09930795237",
       "employee_code": "S05011809",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -24702,6 +25308,23 @@
       ]
     },
     {
+      "user_id": "QeMJjalZxlj",
+      "name": "فاطمه حسن زاده",
+      "mobile": "09058738329",
+      "employee_code": "S05011874",
+      "gender": null,
+      "gender_label": null,
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
+        }
+      ]
+    },
+    {
       "user_id": "3vOwrqzJy0d",
       "name": "فاطمه حسین زاده",
       "mobile": "09220986522",
@@ -24757,8 +25380,8 @@
       "name": "فاطمه رباط جزی",
       "mobile": "09109866680",
       "employee_code": "S05011171",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -25029,8 +25652,8 @@
       "name": "فربد نظامی",
       "mobile": "09199934363",
       "employee_code": "S05011383",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -25063,8 +25686,8 @@
       "name": "فرشاد ناطقی",
       "mobile": "09013204554",
       "employee_code": "S05011670",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -25131,8 +25754,8 @@
       "name": "فیروزه راشدی",
       "mobile": "09198380519",
       "employee_code": "S05011308",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -25144,12 +25767,29 @@
       ]
     },
     {
+      "user_id": "vyYgWQRXJAq",
+      "name": "قادر محمدی",
+      "mobile": "09125035943",
+      "employee_code": "S05011875",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
+        }
+      ]
+    },
+    {
       "user_id": "10yJDddLJz9",
       "name": "کاظم محمدی سونجی",
       "mobile": "09387137147",
       "employee_code": "S05011526",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -25182,8 +25822,8 @@
       "name": "کسری غروی",
       "mobile": "09198061465",
       "employee_code": "S05011712",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -25352,8 +25992,8 @@
       "name": "لیلا برائی چوبلو",
       "mobile": "09105590542",
       "employee_code": "S05011633",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -25450,6 +26090,23 @@
       ]
     },
     {
+      "user_id": "blWxGoR7xEO",
+      "name": "مائده محمدیان",
+      "mobile": "09925796319",
+      "employee_code": "S05011854",
+      "gender": "female",
+      "gender_label": "زن",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-24T15:49:26.000000Z"
+        }
+      ]
+    },
+    {
       "user_id": "1eZJ92vMw4o",
       "name": "مائده مرادی",
       "mobile": "09912368673",
@@ -25505,8 +26162,8 @@
       "name": "ماهان فاضلی پیرجیل",
       "mobile": "09359884798",
       "employee_code": "S05011565",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -25607,8 +26264,8 @@
       "name": "مبینا لطیفی نوید",
       "mobile": "09336994194",
       "employee_code": "S05011342",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -25794,8 +26451,8 @@
       "name": "مجتبی برهانی داریان",
       "mobile": "09109010473",
       "employee_code": "S05011292",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -25811,8 +26468,8 @@
       "name": "مجید برنا",
       "mobile": "09356482062",
       "employee_code": "S05011198",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -25960,6 +26617,23 @@
       ]
     },
     {
+      "user_id": "o8EJz1RRxDe",
+      "name": "محسن محمدی",
+      "mobile": "09231421840",
+      "employee_code": "S05011861",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-24T15:49:26.000000Z"
+        }
+      ]
+    },
+    {
       "user_id": "3vOwrEPJy0d",
       "name": "محمد آجورلو",
       "mobile": "09350600515",
@@ -25998,8 +26672,8 @@
       "name": "محمد امین روزبهانی",
       "mobile": "09395190026",
       "employee_code": "S05011808",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -26083,8 +26757,8 @@
       "name": "محمد پارسا کرمی زرندی",
       "mobile": "09198959719",
       "employee_code": "S05011640",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -26117,8 +26791,8 @@
       "name": "محمد جواد صدیقی پاشاکی",
       "mobile": "09197085350",
       "employee_code": "S05011441",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -26160,6 +26834,23 @@
           "group_name": "NewJoiner",
           "group_is_active": true,
           "added_at": "2026-11-19T06:51:29.000000Z"
+        }
+      ]
+    },
+    {
+      "user_id": "XNlJVWmKw3B",
+      "name": "محمد حسین پور",
+      "mobile": "09388831174",
+      "employee_code": "S03120156",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
         }
       ]
     },
@@ -26253,8 +26944,8 @@
       "name": "محمد رضا اسمعیلی راد",
       "mobile": "09377680577",
       "employee_code": "S05011386",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -26389,8 +27080,8 @@
       "name": "محمد طاها رضاقلی",
       "mobile": "09020596022",
       "employee_code": "S05011270",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -26508,8 +27199,8 @@
       "name": "محمد کیاوش کوکبی",
       "mobile": "09129306846",
       "employee_code": "S05011457",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -26627,8 +27318,8 @@
       "name": "محمد مهدی رحیمی لیندی",
       "mobile": "09387830108",
       "employee_code": "S05011307",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -26746,8 +27437,8 @@
       "name": "محمدامین اللهیاری",
       "mobile": "09215161312",
       "employee_code": "S05011664",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -26763,8 +27454,8 @@
       "name": "محمدامین رحمتی",
       "mobile": "09184866959",
       "employee_code": "S05011749",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -26865,8 +27556,8 @@
       "name": "محمدحسن سوری",
       "mobile": "09938220394",
       "employee_code": "S05011497",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -26967,8 +27658,8 @@
       "name": "محمدحسین طاهری",
       "mobile": "09196874357",
       "employee_code": "S05011842",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -27001,8 +27692,8 @@
       "name": "محمدرضا حبیب زاده",
       "mobile": "09109670673",
       "employee_code": "S05011810",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -27086,8 +27777,8 @@
       "name": "محمد‌سعید مسگرسرکلا",
       "mobile": "09364535807",
       "employee_code": "S05011149",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -27137,8 +27828,8 @@
       "name": "محمدطاها مولائی",
       "mobile": "09961573874",
       "employee_code": "S05011844",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -27235,6 +27926,23 @@
       ]
     },
     {
+      "user_id": "10yJDdB6Jz9",
+      "name": "محمدمهدی جهانشاهی نسب",
+      "mobile": "09347688699",
+      "employee_code": "S05011865",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
+        }
+      ]
+    },
+    {
       "user_id": "6OqxnE7gG2Z",
       "name": "محمدمهدی شصتی کریمی",
       "mobile": "09908400692",
@@ -27275,7 +27983,7 @@
       "employee_code": "S05011695",
       "gender": "male",
       "gender_label": "مرد",
-      "user_is_active": true,
+      "user_is_active": false,
       "groups": [
         {
           "group_id": "klvwRZMwA5Y",
@@ -27290,8 +27998,8 @@
       "name": "محمدمهدی غلامرضازاده بهمن آباد",
       "mobile": "09130056935",
       "employee_code": "S05011669",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -27299,6 +28007,23 @@
           "group_name": "NewJoiner",
           "group_is_active": true,
           "added_at": "2026-11-19T06:51:29.000000Z"
+        }
+      ]
+    },
+    {
+      "user_id": "8byxkke2x4W",
+      "name": "محمدمهدی قلندرآیش",
+      "mobile": "09120163886",
+      "employee_code": "S05011870",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
         }
       ]
     },
@@ -27354,6 +28079,23 @@
       ]
     },
     {
+      "user_id": "zV1J2dRAgo0",
+      "name": "مرتضی نیرپارچین",
+      "mobile": "09371006674",
+      "employee_code": "S05011879",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
+        }
+      ]
+    },
+    {
       "user_id": "blWxGEewEOX",
       "name": "مرجان خدمتی جمال آباد",
       "mobile": "09923146802",
@@ -27375,8 +28117,8 @@
       "name": "مرجان فکوری نسب",
       "mobile": "09128045220",
       "employee_code": "S05011508",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -27409,8 +28151,8 @@
       "name": "مریم حقی",
       "mobile": "09366798978",
       "employee_code": "S05011711",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -27588,6 +28330,23 @@
           "group_name": "NewJoiner",
           "group_is_active": true,
           "added_at": "2026-11-19T06:51:29.000000Z"
+        }
+      ]
+    },
+    {
+      "user_id": "pd1gq02VwAL",
+      "name": "مسعود حسین پور",
+      "mobile": "09107433483",
+      "employee_code": "S05011878",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
         }
       ]
     },
@@ -27817,8 +28576,8 @@
       "name": "منیژه خزایی",
       "mobile": "09058766798",
       "employee_code": "S05011547",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -27987,8 +28746,8 @@
       "name": "مهدی زاهد",
       "mobile": "09127792837",
       "employee_code": "S05011394",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -28098,6 +28857,23 @@
           "group_name": "NewJoiner",
           "group_is_active": true,
           "added_at": "2026-11-19T06:51:29.000000Z"
+        }
+      ]
+    },
+    {
+      "user_id": "Yd1JlB9Dg68",
+      "name": "مهدی کمندلو",
+      "mobile": "09916869485",
+      "employee_code": "S05011863",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": false,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-24T15:49:26.000000Z"
         }
       ]
     },
@@ -28391,6 +29167,23 @@
       ]
     },
     {
+      "user_id": "7ABxNyYkgk8",
+      "name": "میثم شریفی ریگی",
+      "mobile": "09336051024",
+      "employee_code": "S05011882",
+      "gender": "male",
+      "gender_label": "مرد",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-25T15:53:18.000000Z"
+        }
+      ]
+    },
+    {
       "user_id": "7ABxNyoLgk8",
       "name": "میثم شمسی پيرنق",
       "mobile": "09233447975",
@@ -28463,8 +29256,8 @@
       "name": "میرحسن رمضانزاده مقری",
       "mobile": "09127929575",
       "employee_code": "S05011577",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -28548,8 +29341,8 @@
       "name": "میلاد غفرانی ینگجه",
       "mobile": "09381884375",
       "employee_code": "S05011435",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -28684,8 +29477,8 @@
       "name": "نرگس خاذه",
       "mobile": "09379908032",
       "employee_code": "S05011456",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -28710,6 +29503,23 @@
           "group_name": "NewJoiner",
           "group_is_active": true,
           "added_at": "2026-11-19T06:51:29.000000Z"
+        }
+      ]
+    },
+    {
+      "user_id": "8yPwBpRyxvO",
+      "name": "نرگس یعقوبخانی",
+      "mobile": "09059578810",
+      "employee_code": "S05011853",
+      "gender": "female",
+      "gender_label": "زن",
+      "user_is_active": true,
+      "groups": [
+        {
+          "group_id": "klvwRZMwA5Y",
+          "group_name": "NewJoiner",
+          "group_is_active": true,
+          "added_at": "2026-11-24T15:49:26.000000Z"
         }
       ]
     },
@@ -29092,8 +29902,8 @@
       "name": "ولی زارع ینگجه",
       "mobile": "09028039924",
       "employee_code": "S05011186",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -29211,8 +30021,8 @@
       "name": "یاشار توفیقی بخشایش",
       "mobile": "09105340141",
       "employee_code": "S05011798",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -29330,8 +30140,8 @@
       "name": "آیدا شفقتی شمس‌ ‌آباد",
       "mobile": "09392366549",
       "employee_code": "S05011459",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -29602,8 +30412,8 @@
       "name": "زهرا غیوری امراله",
       "mobile": "09938084154",
       "employee_code": "S05011339",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -29670,8 +30480,8 @@
       "name": "سارا شهبازی كردلر",
       "mobile": "09010713554",
       "employee_code": "S05011496",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -29857,8 +30667,8 @@
       "name": "عارف پورمحمدچوبری",
       "mobile": "09108664649",
       "employee_code": "S05011458",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -29993,8 +30803,8 @@
       "name": "فاطمه زهرا ناصری",
       "mobile": "09384969803",
       "employee_code": "S05011322",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -30112,8 +30922,8 @@
       "name": "مبینا ظریف غازانی",
       "mobile": "09337591674",
       "employee_code": "S05011395",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -30214,8 +31024,8 @@
       "name": "محمدرضا طلوع",
       "mobile": "09909041241",
       "employee_code": "S04022625",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -30231,8 +31041,8 @@
       "name": "محمدرضا نجفلو",
       "mobile": "09192936478",
       "employee_code": "S05011365",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -30299,8 +31109,8 @@
       "name": "مریم قاسمی ناولیقی",
       "mobile": "09305352693",
       "employee_code": "S05011354",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -30316,8 +31126,8 @@
       "name": "مریم لک علی آباد",
       "mobile": "09167067197",
       "employee_code": "S05011507",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -30333,8 +31143,8 @@
       "name": "مریم محمدی دره میانه",
       "mobile": "09222184215",
       "employee_code": "S05011591",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -30418,8 +31228,8 @@
       "name": "مهدی یعقوبی",
       "mobile": "09395237299",
       "employee_code": "S05011382",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -30452,8 +31262,8 @@
       "name": "مهران درستکار سرابی",
       "mobile": "09377737988",
       "employee_code": "S05011327",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -30724,8 +31534,8 @@
       "name": "آتنا کلائی",
       "mobile": "09210042352",
       "employee_code": "S05011183",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -30741,8 +31551,8 @@
       "name": "آوا اسکندری قرقانی",
       "mobile": "09967766124",
       "employee_code": "S05011340",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -30860,8 +31670,8 @@
       "name": "الناز بشیرلیلان",
       "mobile": "09304144215",
       "employee_code": "S05011462",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -31285,8 +32095,8 @@
       "name": "رضوان محمودپور",
       "mobile": "09390628733",
       "employee_code": "S05011409",
-      "gender": null,
-      "gender_label": null,
+      "gender": "female",
+      "gender_label": "زن",
       "user_is_active": true,
       "groups": [
         {
@@ -31506,8 +32316,8 @@
       "name": "سحر ذوالفقاری نسب",
       "mobile": "09304474405",
       "employee_code": "S04030633",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -32473,7 +33283,7 @@
     {
       "user_id": "pP7JQl0xrjd",
       "name": "مرضیه یوسفی چولو",
-      "mobile": "09366804689",
+      "mobile": "09129510278",
       "employee_code": "S04030645",
       "gender": "female",
       "gender_label": "زن",
@@ -33444,8 +34254,8 @@
       "name": "زینب حسین پور",
       "mobile": "09903175168",
       "employee_code": "S05011175",
-      "gender": "female",
-      "gender_label": "زن",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -34838,8 +35648,8 @@
       "name": "آراد جعفری قاسمی",
       "mobile": "09051596435",
       "employee_code": "S05011452",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -34906,8 +35716,8 @@
       "name": "امیرحسین تقدسی",
       "mobile": "09368939415",
       "employee_code": "S05011432",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -35025,8 +35835,8 @@
       "name": "پارسا ایزدپناه بوسجین",
       "mobile": "09217067370",
       "employee_code": "S05011603",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -35127,8 +35937,8 @@
       "name": "شهریار محبیان",
       "mobile": "09012874498",
       "employee_code": "S05011237",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -35195,8 +36005,8 @@
       "name": "ماهان علی نسب ثانی آبادی",
       "mobile": "09041105756",
       "employee_code": "S05011465",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -35229,8 +36039,8 @@
       "name": "محمد مهدی اسمعیل یان مارالان",
       "mobile": "09198691375",
       "employee_code": "S05011444",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -35348,8 +36158,8 @@
       "name": "محمود اعوری دوغائی",
       "mobile": "09362166579",
       "employee_code": "S05011662",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -35382,8 +36192,8 @@
       "name": "مهدی رستمی",
       "mobile": "09918655261",
       "employee_code": "S05011341",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -35790,8 +36600,8 @@
       "name": "امیرحسین نمازی سورکوهی",
       "mobile": "09909392554",
       "employee_code": "S05011228",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -35841,8 +36651,8 @@
       "name": "امیرعلی ترابی ترک آباد",
       "mobile": "09109097335",
       "employee_code": "S05011048",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -36181,8 +36991,8 @@
       "name": "حسین محمودنژاد",
       "mobile": "09128111197",
       "employee_code": "S05011248",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -36198,8 +37008,8 @@
       "name": "خالد خضرنژاد",
       "mobile": "09904415182",
       "employee_code": "S04011371",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -36385,8 +37195,8 @@
       "name": "طاها حقانی نژاد",
       "mobile": "09108355015",
       "employee_code": "S05011326",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -36436,8 +37246,8 @@
       "name": "عرفان اعتدالی شکارسرائی",
       "mobile": "09036325730",
       "employee_code": "S05011224",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -36504,8 +37314,8 @@
       "name": "علی خسروخانی",
       "mobile": "09908403055",
       "employee_code": "S05011378",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -36572,8 +37382,8 @@
       "name": "فرزاد ابراهیم یزدی",
       "mobile": "09939072779",
       "employee_code": "S05011293",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -36640,8 +37450,8 @@
       "name": "محسن خسروخانی",
       "mobile": "09038933541",
       "employee_code": "S05011290",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -36708,8 +37518,8 @@
       "name": "محمد شفقی زاده",
       "mobile": "09195769320",
       "employee_code": "S05011436",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -36725,8 +37535,8 @@
       "name": "محمد عزیزیان شریف آباد",
       "mobile": "09924698728",
       "employee_code": "S05011396",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -36844,8 +37654,8 @@
       "name": "محمد مهدی برزگر",
       "mobile": "09035704984",
       "employee_code": "S05011021",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -36946,8 +37756,8 @@
       "name": "محمدرضا شیرازی",
       "mobile": "09903935468",
       "employee_code": "S05011531",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -37116,8 +37926,8 @@
       "name": "مهدی نباتی",
       "mobile": "09910422916",
       "employee_code": "S05011235",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -37133,8 +37943,8 @@
       "name": "مهراد هاشمی",
       "mobile": "09355527261",
       "employee_code": "S05011157",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -37201,8 +38011,8 @@
       "name": "آرمین بهروزی فخر",
       "mobile": "09056161784",
       "employee_code": "S05011066",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -37235,8 +38045,8 @@
       "name": "آریا چوبکی",
       "mobile": "09966949398",
       "employee_code": "S05011178",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -37541,8 +38351,8 @@
       "name": "امیر حسین قهرمان نژادتیتکانلو",
       "mobile": "09389416640",
       "employee_code": "S05011130",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -38085,8 +38895,8 @@
       "name": "امیرعلی خلیل بکلوی دیزجی",
       "mobile": "09054629870",
       "employee_code": "S05011238",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -38102,8 +38912,8 @@
       "name": "امیرعلی زنده‌دل",
       "mobile": "09967222673",
       "employee_code": "S05011148",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -38153,8 +38963,8 @@
       "name": "امیرمهدی بیگدلو",
       "mobile": "09212786179",
       "employee_code": "S05011078",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -39207,8 +40017,8 @@
       "name": "صادق ابوالحسنی",
       "mobile": "09369527375",
       "employee_code": "S05011174",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -39377,8 +40187,8 @@
       "name": "عطا عزیزی",
       "mobile": "09387080493",
       "employee_code": "S05011110",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
@@ -39683,8 +40493,8 @@
       "name": "علی نادری",
       "mobile": "09043969457",
       "employee_code": "S05011236",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -40363,8 +41173,8 @@
       "name": "محمد سجاد باقی",
       "mobile": "09137157701",
       "employee_code": "S05011207",
-      "gender": "male",
-      "gender_label": "مرد",
+      "gender": null,
+      "gender_label": null,
       "user_is_active": true,
       "groups": [
         {
@@ -40516,8 +41326,8 @@
       "name": "محمد مهدی سلاطینی اسلامیه",
       "mobile": "09920423747",
       "employee_code": "S05011054",
-      "gender": null,
-      "gender_label": null,
+      "gender": "male",
+      "gender_label": "مرد",
       "user_is_active": true,
       "groups": [
         {
