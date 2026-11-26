@@ -70,7 +70,7 @@ def parse_date(value: str) -> dt.date:
     parts = [int(x) for x in value.split("-")]
     if len(parts) != 3:
         raise ValueError(f"Invalid date: {value}")
-    if parts[0] >= 1300:
+    if 1300 <= parts[0] < 1500:
         return jalali_to_gregorian(*parts)
     return dt.date(*parts)
 
