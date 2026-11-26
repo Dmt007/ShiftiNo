@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -33,6 +36,16 @@ def build_parser() -> argparse.ArgumentParser:
     plan = sub.add_parser("load-plan")
     plan.add_argument("file", type=Path)
     plan.add_argument("--source", default="user")
+
+    bulk = sub.add_parser("bulk-sms", help="Create a bulk SMS recipient template or filled workbook")
+    bulk.add_argument("--dictionary", type=Path, default=Path("outputs/active-user-group-members.json"))
+    bulk.add_argument("--template", type=Path, default=Path("bulk-message-black_friday_bonus-template.xlsx"))
+    bulk.add_argument("--output", type=Path, required=True)
+    bulk.add_argument("--bonus", type=float, default=3.6)
+    bulk.add_argument("--period-start", default="۸")
+    bulk.add_argument("--period-end", default="۱۴")
+    bulk.add_argument("--min-shifts", type=int, default=4)
+    bulk.add_argument("--template-only", action="store_true")
 
     purge = sub.add_parser("purge")
     purge.add_argument("--snapshots-days", type=int, default=90)
@@ -74,6 +87,14 @@ def main() -> None:
         if args.command == "load-plan":
             count = load_plan_file(db, args.file, args.source)
             print(json.dumps({"ok": True, "rows_written": count, "file": str(args.file)}, ensure_ascii=False))
+            return
+        if args.command == "bulk-sms":
+            node = shutil.which("node") or str(Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe")
+            builder = Path(__file__).resolve().parents[1] / "tools" / "fill_bulk_sms_from_active_groups.mjs"
+            mode = "template" if args.template_only else "filled"
+            command = [node, str(builder), str(args.dictionary), str(args.output), str(args.template), str(args.bonus), args.period_start, args.period_end, str(args.min_shifts), mode]
+            subprocess.run(command, check=True)
+            print(json.dumps({"ok": True, "output": str(args.output), "mode": mode}, ensure_ascii=False))
             return
         if args.command == "purge":
             current = datetime.now(timezone.utc)
