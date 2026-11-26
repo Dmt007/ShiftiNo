@@ -1,1 +1,10 @@
 node_modules
+
+# Local runtime and packaging artifacts
+__pycache__/
+*.pyc
+build/
+dist/
+chrome-cdp-profile/
+chrome-profile-1/
+data/
