@@ -362,6 +362,8 @@ def sync_attendance(db: Database, client: Any, params: dict[str, Any] | None = N
             eid = first(item, "id", "event_id", "attendance_id") or stable_id("attendance", [uid, shift_id, event_type, event_at])
             _write_history(db, "attendance", str(eid), item, run_id, dry_run)
             if not dry_run:
+                if shift_id:
+                    db.conn.execute("DELETE FROM attendance_events WHERE source_user_id=? AND source_shift_id=?", (str(uid), str(shift_id)))
                 db.conn.execute("""INSERT INTO attendance_events(source_event_id,source_user_id,source_shift_id,event_type,event_at,status,observed_at,sync_run_id,source_payload,shift_key,shift_core_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)
                   ON CONFLICT(source_event_id) DO UPDATE SET source_user_id=excluded.source_user_id,source_shift_id=excluded.source_shift_id,event_type=excluded.event_type,event_at=excluded.event_at,status=excluded.status,observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload,shift_key=excluded.shift_key,shift_core_key=excluded.shift_core_key""", (str(eid), str(uid), str(shift_id) if shift_id else None, event_type, str(event_at), first(item, "attendance_status", "status"), now(), run_id, dumps(item), attendance_shift_key, attendance_core_key))
                 if shift_id:

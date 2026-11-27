@@ -171,6 +171,7 @@ CREATE TABLE IF NOT EXISTS attendance_events (
 
 CREATE INDEX IF NOT EXISTS idx_attendance_user_time ON attendance_events(source_user_id, event_at);
 CREATE INDEX IF NOT EXISTS idx_attendance_shift_status_user ON attendance_events(source_shift_id, status, source_user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_attendance_user_shift ON attendance_events(source_user_id, source_shift_id) WHERE source_shift_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS plans (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
