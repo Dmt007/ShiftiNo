@@ -9,6 +9,7 @@ import re
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from openpyxl import load_workbook
 
@@ -83,15 +84,19 @@ def stable(prefix: str, values: list[object]) -> str:
     return f"{prefix}:{hashlib.sha256(raw.encode()).hexdigest()}"
 
 
-def canonical_attendance(value: str | None) -> str:
+def canonical_attendance(value: str | None, shift_start: str | None = None) -> str:
     mapping = {
         "حضور کامل": "present_full",
         "حضور ناقص": "present_partial",
         "در حال حضور": "in_progress",
         "عدم حضور": "absent",
-        "در انتظار": "absent",
+        "در انتظار": "pending",
     }
-    return mapping.get(value or "", "unknown")
+    result = mapping.get(value or "", "unknown")
+    tehran_now = datetime.now(ZoneInfo("Asia/Tehran")).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S")
+    if result == "pending" and shift_start and shift_start <= tehran_now:
+        return "absent"
+    return result
 
 
 def main() -> None:
@@ -152,7 +157,7 @@ def main() -> None:
             db.conn.execute("""INSERT INTO shift_reservations(source_reservation_id,source_shift_id,source_user_id,status,reserved_at,canceled_at,observed_at,source_payload) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_shift_id,source_user_id) DO UPDATE SET source_reservation_id=excluded.source_reservation_id,status=excluded.status,reserved_at=excluded.reserved_at,canceled_at=excluded.canceled_at,observed_at=excluded.observed_at,source_payload=excluded.source_payload""", (rid, sid, uid, normalized_reservation, text(get("تاریخ رزرو")), stamp if normalized_reservation == "canceled" else None, stamp, dumps({"reservation_status_raw": reservation_status, "row": dict(zip(headers, values))})))
             stats["reservations"] += 1
             attendance_raw = text(get("وضعیت حضور"))
-            attendance = canonical_attendance(attendance_raw)
+            attendance = canonical_attendance(attendance_raw, start)
             if attendance_raw:
                 eid = stable("attendance", [sid, uid, attendance_raw, text(get("ساعات حضور"))])
                 db.conn.execute("""INSERT INTO attendance_events(source_event_id,source_user_id,source_shift_id,event_type,event_at,status,observed_at,source_payload) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_event_id) DO UPDATE SET source_user_id=excluded.source_user_id,source_shift_id=excluded.source_shift_id,event_type=excluded.event_type,event_at=excluded.event_at,status=excluded.status,observed_at=excluded.observed_at,source_payload=excluded.source_payload""", (eid, uid, sid, "attendance_status", start, attendance, stamp, dumps({"attendance_status_raw": attendance_raw, "hours_present": text(get("ساعات حضور")), "row": dict(zip(headers, values))})))
