@@ -7,7 +7,9 @@ import hashlib
 import json
 import re
 import sys
+from contextlib import closing
 from datetime import date, datetime, timezone
+from io import BytesIO
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -18,6 +20,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from shiftino_platform.db import Database, dumps, now
+from shiftino_platform.locations import known_location
 
 
 PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")
@@ -68,14 +71,16 @@ def parse_datetime(value: object) -> str | None:
     raw = text(value)
     if not raw:
         return None
-    match = re.match(r"^(\d{4})[/-](\d{1,2})[/-](\d{1,2})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?", raw)
+    match = re.match(r"^(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?:\s+|T)(\d{1,2}):(\d{2})(?::(\d{2}))?", raw)
     if not match:
         return None
     year, month, day, hour, minute, second = (int(x or 0) for x in match.groups())
-    if year >= 1300:
-        converted = jalali_to_gregorian(year, month, day)
-    else:
-        converted = date(year, month, day)
+    try:
+        if not (hour < 24 and minute < 60 and second < 60):
+            return None
+        converted = jalali_to_gregorian(year, month, day) if 1300 <= year <= 1499 else date(year, month, day)
+    except ValueError:
+        return None
     return f"{converted.isoformat()} {hour:02d}:{minute:02d}:{second:02d}"
 
 
@@ -99,15 +104,17 @@ def canonical_attendance(value: str | None, shift_start: str | None = None) -> s
     return result
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("workbook", type=Path)
-    parser.add_argument("--db", type=Path, default=Path("data/shiftino.db"))
-    args = parser.parse_args()
-
-    workbook = load_workbook(args.workbook, read_only=True, data_only=True)
-    sheet = workbook.active
-    rows = list(sheet.iter_rows(values_only=True))
+def import_shift_export(
+    workbook_path: Path | BytesIO,
+    db: Database,
+    date_from: str = "",
+    date_to: str = "",
+    run_id: int | None = None,
+) -> dict:
+    with closing(load_workbook(workbook_path, read_only=True, data_only=True)) as workbook:
+        rows = list(workbook.active.iter_rows(values_only=True))
+    if not rows:
+        raise ValueError("The workbook is empty.")
     headers = [text(value) or "" for value in rows[0]]
     index = {name: i for i, name in enumerate(headers)}
     required = ["وظیفه", "عنوان", "تاریخ و زمان شروع", "تاریخ و زمان پایان", "نام کامل", "موبایل", "کد پرسنلی", "شماره رزرو", "وضعیت رزرو", "وضعیت حضور", "ساعات حضور"]
@@ -115,25 +122,37 @@ def main() -> None:
     if missing:
         raise ValueError(f"Missing workbook columns: {missing}")
 
-    db = Database(args.db)
-    db.init()
     stamp = now()
     stats = {"rows": 0, "matched_shifts": 0, "unmatched_shifts": 0, "reservations": 0, "attendance": 0, "present": 0, "absent": 0, "pending": 0}
+    invalid_rows = 0
     unmatched: dict[str, dict[str, object]] = {}
     cached_shifts: dict[tuple[str, str, str, str], str] = {}
-    for row in db.rows("SELECT source_shift_id,task_name,title,start_at,end_at FROM shifts"):
-        cached_shifts[(text(row["task_name"]) or "", text(row["title"]) or "", text(row["start_at"]) or "", text(row["end_at"]) or "")] = row["source_shift_id"]
+    for row in db.rows("""SELECT source_shift_id,task_name,title,start_at,end_at FROM shifts
+        ORDER BY source_shift_id LIKE 'excel-shift:%',id"""):
+        key = (text(row["task_name"]) or "", text(row["title"]) or "",
+               parse_datetime(row["start_at"]) or "", parse_datetime(row["end_at"]) or "")
+        cached_shifts.setdefault(key, row["source_shift_id"])
 
-    try:
+    with db.transaction():
         for values in rows[1:]:
             if not values or all(value is None for value in values):
                 continue
-            stats["rows"] += 1
-            get = lambda name: values[index[name]] if index[name] < len(values) else None
+            get = lambda name: values[index[name]] if name in index and index[name] < len(values) else None
             task, title = text(get("وظیفه")) or "", text(get("عنوان")) or ""
             start, end = parse_datetime(get("تاریخ و زمان شروع")), parse_datetime(get("تاریخ و زمان پایان"))
-            if not start or not end:
+            if not start or not end or end <= start:
+                invalid_rows += 1
                 continue
+            work_date = start[:10]
+            if (date_from and work_date < date_from) or (date_to and work_date > date_to):
+                continue
+            employee_value = text(get("کد پرسنلی"))
+            mobile_value = text(get("موبایل"))
+            name = text(get("نام کامل"))
+            if not (employee_value or mobile_value or name):
+                invalid_rows += 1
+                continue
+            stats["rows"] += 1
             shift_key = (task, title, start, end)
             sid = cached_shifts.get(shift_key)
             if sid:
@@ -145,18 +164,22 @@ def main() -> None:
                 cached_shifts[shift_key] = sid
                 capacity = int(float(text(get("ظرفیت کل")) or 0)) if "ظرفیت کل" in index else 0
                 active = 1 if text(get("فعال")) in {"بله", "1", "true"} else 0
-                db.conn.execute("""INSERT OR IGNORE INTO shifts(source_shift_id,task_name,title,start_at,end_at,total_capacity,booked_count,is_active,first_seen_at,last_seen_at,source_payload,location_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (sid, task, title, start, end, capacity, 0, active, stamp, stamp, dumps({"source": "shift_export", "task": task, "title": title}), text(get("آدرس"))))
-            employee_value = text(get("کد پرسنلی"))
-            mobile_value = text(get("موبایل"))
+                address = text(get("آدرس"))
+                location_name, location_code = known_location(address) or (address, None)
+                payload = {"source": "shift_export", "task": task, "title": title, "location": address}
+                db.conn.execute(
+                    """INSERT OR IGNORE INTO shifts(source_shift_id,task_name,title,start_at,end_at,total_capacity,
+                        booked_count,is_active,first_seen_at,last_seen_at,source_payload,location_name,location_code)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (sid, task, title, start, end, capacity, 0, active, stamp, stamp, dumps(payload), location_name, location_code),
+                )
             existing_user = None
             if employee_value:
                 existing_user = db.conn.execute("SELECT source_user_id FROM users WHERE employee_code=? ORDER BY id LIMIT 1", (employee_value,)).fetchone()
             if not existing_user and mobile_value:
                 existing_user = db.conn.execute("SELECT source_user_id FROM users WHERE mobile=? ORDER BY id LIMIT 1", (mobile_value,)).fetchone()
-            uid = existing_user[0] if existing_user else (employee_value or mobile_value or text(get("نام کامل")))
-            if not uid:
-                continue
-            name, mobile, employee = text(get("نام کامل")), text(get("موبایل")), text(get("کد پرسنلی"))
+            uid = existing_user[0] if existing_user else (employee_value or mobile_value or name)
+            mobile, employee = mobile_value, employee_value
             db.conn.execute("""INSERT INTO users(source_user_id,name,mobile,employee_code,first_seen_at,last_seen_at,source_payload) VALUES(?,?,?,?,?,?,?) ON CONFLICT(source_user_id) DO UPDATE SET name=COALESCE(excluded.name,users.name),mobile=COALESCE(excluded.mobile,users.mobile),employee_code=COALESCE(excluded.employee_code,users.employee_code),last_seen_at=excluded.last_seen_at,source_payload=excluded.source_payload""", (uid, name, mobile, employee, stamp, stamp, dumps({"source": "shift_export", "name": name, "mobile": mobile, "employee_code": employee})))
             reservation_status = text(get("وضعیت رزرو")) or "unknown"
             normalized_reservation = "canceled" if reservation_status == "لغو شده" else ("pending_payment" if reservation_status == "در انتظار پرداخت" else reservation_status)
@@ -179,17 +202,27 @@ def main() -> None:
                     stats["absent"] += 1
                 else:
                     stats["pending"] += 1
-    except Exception:
-        db.conn.rollback()
-        db.close()
-        raise
-    if unmatched:
-        db.issue(None, "warning", "EXCEL_SHIFT_UNMATCHED", "shift_export", None, {"count": len(unmatched), "keys": list(unmatched.values())[:50]})
-    db.conn.commit()
-    args.db.parent.mkdir(parents=True, exist_ok=True)
-    (args.db.parent / "last-shift-export-import.json").write_text(json.dumps({"workbook": str(args.workbook), "observed_at": stamp, "stats": stats, "unmatched": list(unmatched.values())}, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps(stats, ensure_ascii=False, indent=2))
-    db.close()
+        if not stats["reservations"]:
+            raise ValueError("No usable reservation rows found in the selected date range.")
+        if unmatched:
+            db.issue(run_id, "warning", "EXCEL_SHIFT_UNMATCHED", "shift_export", None, {"count": len(unmatched), "keys": list(unmatched.values())[:50]})
+        if invalid_rows:
+            db.issue(run_id, "warning", "EXCEL_ROWS_INVALID", "shift_export", None, {"count": invalid_rows})
+    stats["invalid_rows"] = invalid_rows
+    return {"observed_at": stamp, "stats": stats, "unmatched": list(unmatched.values())}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("workbook", type=Path)
+    parser.add_argument("--db", type=Path, default=Path("data/shiftino.db"))
+    args = parser.parse_args()
+    with closing(Database(args.db)) as db:
+        db.init()
+        result = import_shift_export(args.workbook, db)
+    summary = {"workbook": str(args.workbook), **result}
+    (args.db.parent / "last-shift-export-import.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps(result["stats"], ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

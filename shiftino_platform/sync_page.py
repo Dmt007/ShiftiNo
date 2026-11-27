@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+from .panel_ui import layout
+
+
+def sync_page(date_from: str, date_to: str) -> str:
+    content = f"""<div class="update-grid">
+<section class="panel surface"><h2>Sources and dates</h2>
+<form id="update-form">
+<div class="date-fields">
+  <label>From<input name="date_from" type="date" value="{date_from}" required></label>
+  <label>To<input name="date_to" type="date" value="{date_to}" required></label>
+</div>
+<fieldset><legend>Live from Shiftino</legend>
+  <label class="check"><input name="live" type="checkbox" checked>Shift capacity and reservations</label>
+  <label class="check"><input name="groups" type="checkbox">Users and group memberships</label>
+  <div class="connection"><p id="connection-status" role="status">Checking connected Chrome…</p>
+  <div><button type="button" id="open-shiftino">Open Shiftino</button>
+  <button type="button" id="check-connection">Check connection</button></div></div>
+</fieldset>
+<div class="workbook"><label for="workbook">Attendance workbook <span>Optional</span></label>
+  <input id="workbook" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+  <p>Use the .xlsx file from Shiftino’s Export button. Clear the live sources to import the file by itself.</p>
+</div>
+<button class="primary" type="submit" id="start-update">Start update</button>
+<p id="update-error" role="alert" hidden></p>
+</form></section>
+<section class="panel surface" aria-labelledby="run-heading"><h2 id="run-heading">Update status</h2>
+<p id="run-summary" role="status">Looking for the latest update…</p>
+<ul id="run-steps"></ul>
+<div class="run-links"><a href="/shift-performance">View shift report</a><a href="/sync-runs">Sync history</a></div>
+</section>
+</div>"""
+    return layout("/sync", "Update data", "Choose a shift range and the sources to refresh.", content,
+                  style=SYNC_STYLE, script=SYNC_SCRIPT)
+
+
+SYNC_STYLE = """
+.workbook p,.connection p,#run-summary{color:var(--muted);margin:0;font-size:13px}
+.update-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;align-items:start}
+.date-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.date-fields label,.workbook>label{display:grid;gap:6px;font-size:13px;color:var(--ink);font-weight:650}
+.date-fields input,#workbook{min-width:0;width:100%;border:1px solid var(--line);border-radius:8px;padding:8px;background:#fafafa;color:var(--ink);font-size:13px}
+.update-grid fieldset{border:1px solid var(--line);border-radius:10px;margin:18px 0 0;padding:12px;min-inline-size:0}
+.update-grid legend{font-size:13px;font-weight:650;color:var(--ink);padding:0 4px}
+.check{display:flex;align-items:center;gap:8px;font-size:14px;margin:4px 0 9px}
+.check input{accent-color:var(--accent);margin:0;width:16px;height:16px}
+.connection{padding-top:9px;border-top:1px solid var(--line)}.connection div{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.workbook{margin:17px 0}.workbook>label{display:flex;justify-content:space-between;margin-bottom:6px}.workbook span{color:var(--muted);font-weight:400}
+.workbook p{margin-top:6px}
+#update-error{color:#a12c36;font-size:13px;margin:10px 0 0}
+#run-summary{min-height:1.45em}#run-steps{list-style:none;margin:12px 0 0;padding:0}
+#run-steps li{padding:10px 0;border-top:1px solid var(--line);font-size:13px}
+.step-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.step-detail{margin:4px 0 0;color:var(--muted);overflow-wrap:anywhere}
+.step-status{font-weight:650;color:#35579d}.step-status[data-status="succeeded"]{color:#206b4d}
+.step-status[data-status="partial"]{color:#915c14}.step-status[data-status="failed"]{color:#a12c36}
+.run-links{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px}.run-links a{font-size:13px}
+@media(max-width:960px){.update-grid{grid-template-columns:1fr}}
+@media(max-width:540px){.date-fields{grid-template-columns:1fr}}
+"""
+
+
+SYNC_SCRIPT = """
+const form = document.querySelector('#update-form');
+const submit = document.querySelector('#start-update');
+const formError = document.querySelector('#update-error');
+const runSummary = document.querySelector('#run-summary');
+const steps = document.querySelector('#run-steps');
+const connection = document.querySelector('#connection-status');
+const check = document.querySelector('#check-connection');
+const openShiftino = document.querySelector('#open-shiftino');
+const names = {shifts: 'Shift capacity', shift_reservations: 'Reservations', user_groups: 'Users and groups',
+    attendance_workbook: 'Attendance workbook', attendance: 'Attendance'};
+const labels = {running: 'Running', succeeded: 'Updated', partial: 'Updated with issues', failed: 'Failed'};
+let statusTimer;
+let pollVersion = 0;
+
+function setError(message) {
+    formError.textContent = message;
+    formError.hidden = !message;
+}
+
+async function request(url, options) {
+    const response = await fetch(url, options);
+    return {response, data: await response.json()};
+}
+
+async function checkConnection() {
+    check.disabled = true;
+    try {
+        const {data} = await request('/api/sync/connection');
+        connection.textContent = data.message;
+    } catch {
+        connection.textContent = 'Could not check Chrome. Try checking again.';
+    } finally {
+        check.disabled = false;
+    }
+}
+
+function renderRun(run) {
+    const running = run?.status === 'running';
+    submit.disabled = running;
+    submit.textContent = running ? 'Update running…' : 'Start update';
+    runSummary.textContent = run
+        ? `${labels[run.status] || run.status} · ${run.requested_from} to ${run.requested_to}`
+        : 'No updates yet.';
+    steps.replaceChildren();
+    if (!run) return;
+    for (const step of run.steps) {
+        const item = document.createElement('li');
+        const top = document.createElement('div');
+        top.className = 'step-top';
+        const name = document.createElement('strong');
+        name.textContent = names[step.source_key] || step.source_key;
+        const state = document.createElement('span');
+        state.className = 'step-status';
+        state.dataset.status = step.status;
+        state.textContent = labels[step.status] || step.status;
+        top.append(name, state);
+        item.append(top);
+        const detail = step.error_message || (step.finished_at ? `${step.rows_written} rows written` : '');
+        if (detail) {
+            const message = document.createElement('p');
+            message.className = 'step-detail';
+            message.textContent = detail;
+            item.append(message);
+        }
+        steps.append(item);
+    }
+    if (run.error_message && (run.error_code || !run.steps.length)) {
+        const notice = document.createElement('li');
+        notice.textContent = run.error_message;
+        steps.append(notice);
+    }
+}
+
+async function poll(runId) {
+    clearTimeout(statusTimer);
+    const version = ++pollVersion;
+    try {
+        const {response, data} = await request('/api/sync/status' + (runId ? `?id=${runId}` : ''));
+        if (version !== pollVersion) return;
+        if (!response.ok) throw Error(data.error);
+        renderRun(data.run);
+        if (data.run?.status === 'running') statusTimer = setTimeout(() => poll(data.run.id), 1800);
+    } catch {
+        if (version !== pollVersion) return;
+        runSummary.textContent = 'Connection lost. Checking update status again…';
+        statusTimer = setTimeout(() => poll(runId), 3500);
+    }
+}
+
+form.addEventListener('submit', async event => {
+    event.preventDefault();
+    setError('');
+    const fields = new FormData(form);
+    const file = document.querySelector('#workbook').files[0];
+    const params = new URLSearchParams({
+        date_from: fields.get('date_from'), date_to: fields.get('date_to'),
+        live: fields.has('live') ? '1' : '0', groups: fields.has('groups') ? '1' : '0'
+    });
+    if (params.get('date_from') > params.get('date_to')) {
+        setError('The end date must be on or after the start date.');
+        return;
+    }
+    if (!file && !fields.has('live') && !fields.has('groups')) {
+        setError('Select a live source or choose an Excel file.');
+        return;
+    }
+    if (file && (!file.name.toLowerCase().endsWith('.xlsx') || file.size > 32 * 1024 * 1024)) {
+        setError('Choose an .xlsx workbook up to 32 MB.');
+        return;
+    }
+    clearTimeout(statusTimer);
+    pollVersion++;
+    submit.disabled = true;
+    submit.textContent = file ? 'Uploading workbook…' : 'Starting update…';
+    try {
+        const options = {method: 'POST'};
+        if (file) {
+            options.headers = {'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'};
+            options.body = file;
+        }
+        const {response, data} = await request('/api/import-shift-range?' + params, options);
+        if (!response.ok && response.status !== 409) throw Error(data.error);
+        await poll(data.run_id);
+    } catch (error) {
+        setError(error.message || 'Could not start the update.');
+        await poll();
+    }
+});
+
+openShiftino.addEventListener('click', async () => {
+    openShiftino.disabled = true;
+    try {
+        const {data} = await request('/api/sync/open-shiftino', {method: 'POST'});
+        connection.textContent = data.message;
+    } catch {
+        connection.textContent = 'Could not open Shiftino in connected Chrome.';
+    } finally {
+        openShiftino.disabled = false;
+    }
+});
+check.addEventListener('click', checkConnection);
+checkConnection();
+poll();
+"""

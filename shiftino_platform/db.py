@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator
 
 from .keys import shift_core_key, shift_key
+from .locations import known_location, report_location
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB = ROOT / "data" / "shiftino.db"
@@ -36,6 +37,7 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(self.path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        self.conn.create_function("report_location", 2, report_location, deterministic=True)
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.execute("PRAGMA journal_mode = WAL")
         self._lock = threading.RLock()
@@ -86,12 +88,20 @@ class Database:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
         stamp = now()
         self.conn.execute("UPDATE plans SET created_at=COALESCE(created_at,?), updated_at=COALESCE(updated_at,?)", (stamp, stamp))
-        for row in self.conn.execute("SELECT id,title,start_at,end_at,task_name,task_id,source_payload FROM shifts"):
+        for row in self.conn.execute("SELECT id,title,start_at,end_at,task_name,task_id,source_payload,location_name,location_code FROM shifts"):
             try:
                 payload = json.loads(row[6] or "{}")
                 address = payload.get("location_address") or payload.get("address") or ""
                 task = row[4] or row[5] or ""
                 self.conn.execute("UPDATE shifts SET shift_key=?,shift_core_key=? WHERE id=?", (shift_key(row[1], row[2], row[3], address, task), shift_core_key(row[1], row[2], row[3], task), row[0]))
+                location = known_location(row["location_name"])
+                if location and location != (row["location_name"], row["location_code"]):
+                    if row["location_name"] != location[0]:
+                        payload.setdefault("location", row["location_name"])
+                    self.conn.execute(
+                        "UPDATE shifts SET location_name=?,location_code=?,source_payload=? WHERE id=?",
+                        (*location, dumps(payload), row["id"]),
+                    )
             except (TypeError, ValueError, json.JSONDecodeError):
                 continue
         for row in self.conn.execute("SELECT id,source_shift_id,source_payload FROM attendance_events"):
@@ -219,16 +229,22 @@ class Database:
             self.conn.commit()
 
     def upsert_plan(self, row: dict[str, Any]) -> None:
+        self.upsert_plans((row,))
+
+    def upsert_plans(self, rows: Iterable[dict[str, Any]]) -> None:
         stamp = now()
-        with self._lock:
-            self.conn.execute(
+        with self.transaction() as conn:
+            conn.executemany(
                 """INSERT INTO plans(work_date,department,location_code,shift_code,plan_value,source,created_at,updated_at)
                    VALUES(?,?,?,?,?,?,?,?)
                    ON CONFLICT(work_date,department,location_code,shift_code) DO UPDATE SET
                      plan_value=excluded.plan_value,source=excluded.source,updated_at=excluded.updated_at""",
-                (row["work_date"], row["department"], row["location_code"], row["shift_code"], int(row["plan_value"]), row.get("source", "user"), stamp, stamp),
+                (
+                    (row["work_date"], row["department"], row["location_code"], row["shift_code"],
+                     int(row["plan_value"]), row.get("source", "user"), stamp, stamp)
+                    for row in rows
+                ),
             )
-            self.conn.commit()
 
     def acquire_lock(self, lock_key: str, source_key: str, owner: str) -> bool:
         with self._lock:

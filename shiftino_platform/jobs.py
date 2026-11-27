@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 from .db import Database, dumps, now
 from .keys import shift_core_key, shift_key
+from .locations import known_location
 from .sources import SourceError, flatten_pages
 
 
@@ -85,7 +86,7 @@ def load_pages(db: Database, run_id: int, source: str, client: Any, params: dict
     pages = client.pages(source, params)
     last_snapshot = None
     retry_count = 0
-    complete = bool(pages)
+    complete = False
     for page in pages:
         if not isinstance(page, dict):
             page = {"data": page}
@@ -100,8 +101,10 @@ def load_pages(db: Database, run_id: int, source: str, client: Any, params: dict
             str(page.get("payload_type", "json")),
             bool(page.get("source_complete", False)),
         )
-        complete = complete and bool(page.get("source_complete", False))
+        complete = bool(page.get("source_complete", False))
     db.conn.commit()
+    if not complete and not (source == "shift_reservations" and not params.get("shift_ids") and not pages):
+        raise SourceError("Shiftino returned an incomplete set of pages.", "INCOMPLETE_SOURCE", retry_count)
     return pages, retry_count, last_snapshot, complete
 
 
@@ -121,7 +124,8 @@ def finish(
 ) -> dict[str, Any]:
     blocking = int(db.scalar("SELECT COUNT(*) FROM data_quality_issues WHERE sync_run_id=? AND severity='blocking'", (run_id,)) or 0)
     status = "failed" if error else ("partial" if blocking else "succeeded")
-    db.finish_run(run_id, status, len(pages), len(rows), written, error, error_code, retry_count, last_snapshot_id if status == "succeeded" else None)
+    message = error or (f"{blocking} blocking data issues. See Quality issues for details." if blocking else None)
+    db.finish_run(run_id, status, len(pages), len(rows), written, message, error_code, retry_count, last_snapshot_id if status == "succeeded" else None)
     db.release_lock(lock_key, owner)
     return {"run_id": run_id, "source": source, "status": status, "pages": len(pages), "rows_read": len(rows), "rows_written": written, "blocking_issues": blocking, "retry_count": retry_count}
 
@@ -157,7 +161,7 @@ def run_job(
         db.conn.rollback()
         db.issue(run_id, "blocking", exc.code, source, None, {"error": str(exc)})
         db.conn.commit()
-        return finish(db, run_id, owner, lock_key, source, pages, rows, 0, str(exc), exc.code, retry_count, last_snapshot_id)
+        return finish(db, run_id, owner, lock_key, source, pages, rows, 0, str(exc), exc.code, max(retry_count, exc.retry_count), last_snapshot_id)
     except Exception as exc:
         db.conn.rollback()
         db.issue(run_id, "blocking", "JOB_FAILED", source, None, {"error": str(exc)})
@@ -222,16 +226,12 @@ def sync_shifts(db: Database, client: Any, params: dict[str, Any] | None = None,
             task_value = first(item, "task_name", "task", "task_id")
             key = shift_key(title, start, end, address_text, task_value)
             core_key = shift_core_key(title, start, end, task_value)
-            if "منطقه ۱۸" in address_text or "منطقه 18" in address_text or "۴۵ متری زرند" in address_text or "45 متری زرند" in address_text or "زرند" in address_text:
-                location_name, location_code = "Zarand", "Z"
-            elif "مهرآباد" in address_text or "شهید محسن نجفی" in address_text:
-                location_name, location_code = "Mehrabad", "M"
-            elif not location_name:
-                title_text = str(title)
-                if "مهرآباد" in title_text:
-                    location_name, location_code = "Mehrabad", "M"
-                elif "زرند" in title_text:
-                    location_name, location_code = "Zarand", "Z"
+            site = known_location(address)
+            if not site and ("منطقه ۱۸" in address_text or "منطقه 18" in address_text):
+                site = ("Zarand", "Z")
+            site = site or known_location(location_name or title)
+            if site:
+                location_name, location_code = site
             if active and canceled:
                 db.issue(run_id, "warning", "SHIFT_ACTIVE_AND_CANCELED", "shift", sid, item)
             payload = dict(item)
@@ -378,8 +378,8 @@ def sync_attendance(db: Database, client: Any, params: dict[str, Any] | None = N
 
 def sync_reservations(db: Database, client: Any, params: dict[str, Any] | None = None, batch_id: str | None = None) -> dict[str, Any]:
     params = dict(params or {})
-    if not params.get("shift_ids"):
-        where, args = ["canceled_at IS NULL"], []
+    if "shift_ids" not in params:
+        where, args = ["canceled_at IS NULL", "source_shift_id NOT LIKE 'excel-shift:%'"], []
         if params.get("date_from"):
             where.append("date(start_at) >= date(?)"); args.append(params["date_from"])
         if params.get("date_to"):
@@ -388,15 +388,29 @@ def sync_reservations(db: Database, client: Any, params: dict[str, Any] | None =
 
     def process(db: Database, run_id: int, rows: list[Any], complete: bool, dry_run: bool) -> int:
         observed: dict[str, set[str]] = {str(sid): set() for sid in params.get("shift_ids", [])}
-        written = 0
+        reservations: dict[tuple[str, str], tuple[str, Any, dict]] = {}
+        invalid_shifts: set[str] = set()
         for item in rows:
             if not isinstance(item, dict):
                 continue
             sid = first(item, "shift_id", "source_shift_id")
             uid = first(item, "user_id", "source_user_id", "employee_id", "user")
             if not (require(item, "shift_id", sid, db, run_id, "reservation") and require(item, "user_id", uid, db, run_id, "reservation")):
+                if sid is not None:
+                    invalid_shifts.add(str(sid))
                 continue
             sid, uid = str(sid), str(uid)
+            status = str(first(item, "status", default="reserved")).strip().casefold()
+            canceled_at = first(item, "canceled_at", "cancelled_at")
+            if canceled_at or status in {"canceled", "cancelled", "لغو شده", "لغوشده"}:
+                status = "canceled"
+            key = (sid, uid)
+            previous = reservations.get(key)
+            # The source includes old canceled bookings alongside a person's current booking.
+            if previous is None or (previous[0] == "canceled" and status != "canceled"):
+                reservations[key] = (status, canceled_at, item)
+
+        for (sid, uid), (status, canceled_at, item) in reservations.items():
             user_payload = item.get("user") if isinstance(item.get("user"), dict) else {}
             if not dry_run and user_payload:
                 stamp = now()
@@ -404,13 +418,13 @@ def sync_reservations(db: Database, client: Any, params: dict[str, Any] | None =
                     VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_user_id) DO UPDATE SET
                     name=COALESCE(excluded.name,users.name),mobile=COALESCE(excluded.mobile,users.mobile),employee_code=COALESCE(excluded.employee_code,users.employee_code),gender=COALESCE(excluded.gender,users.gender),last_seen_at=excluded.last_seen_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload""",
                     (uid, first(user_payload, "name"), first(user_payload, "mobile", "phone"), first(user_payload, "employee_code", "personnel_code"), first(user_payload, "gender"), truth(first(user_payload, "is_active", "active")), stamp, stamp, run_id, dumps(user_payload)))
-            observed.setdefault(sid, set()).add(uid)
             if db.scalar("SELECT COUNT(*) FROM shifts WHERE source_shift_id=?", (sid,)) == 0:
                 db.issue(run_id, "warning", "RESERVATION_SHIFT_NOT_FOUND", "reservation", sid, item)
             if db.scalar("SELECT COUNT(*) FROM users WHERE source_user_id=?", (uid,)) == 0:
                 db.issue(run_id, "warning", "RESERVATION_USER_NOT_FOUND", "reservation", uid, item)
             rid = first(item, "id", "reservation_id", "source_reservation_id") or stable_id("reservation", [sid, uid])
-            status = str(first(item, "status", default="reserved"))
+            if status != "canceled":
+                observed.setdefault(sid, set()).add(uid)
             shift_row = db.conn.execute("SELECT shift_key,shift_core_key FROM shifts WHERE source_shift_id=?", (sid,)).fetchone()
             reservation_shift_key = shift_row[0] if shift_row else None
             reservation_core_key = shift_row[1] if shift_row else None
@@ -418,14 +432,7 @@ def sync_reservations(db: Database, client: Any, params: dict[str, Any] | None =
             _write_history(db, "reservation", f"{sid}:{uid}", payload, run_id, dry_run)
             if not dry_run:
                 db.conn.execute("""INSERT INTO shift_reservations(source_reservation_id,source_shift_id,source_user_id,status,reserved_at,canceled_at,observed_at,sync_run_id,source_payload,shift_key,shift_core_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)
-                  ON CONFLICT(source_shift_id,source_user_id) DO UPDATE SET source_reservation_id=excluded.source_reservation_id,status=excluded.status,reserved_at=excluded.reserved_at,canceled_at=excluded.canceled_at,observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload,shift_key=excluded.shift_key,shift_core_key=excluded.shift_core_key""", (str(rid), sid, uid, status, first(item, "reserved_at", "created_at"), first(item, "canceled_at"), now(), run_id, dumps(payload), reservation_shift_key, reservation_core_key))
-            written += 1
-        if complete and not dry_run:
-            for sid, user_ids in observed.items():
-                current = db.rows("SELECT source_user_id FROM shift_reservations WHERE source_shift_id=? AND status NOT IN ('canceled','cancelled')", (sid,))
-                for row in current:
-                    if row["source_user_id"] not in user_ids:
-                        db.conn.execute("UPDATE shift_reservations SET status='canceled',canceled_at=?,observed_at=?,sync_run_id=? WHERE source_shift_id=? AND source_user_id=?", (now(), now(), run_id, sid, row["source_user_id"]))
+                  ON CONFLICT(source_shift_id,source_user_id) DO UPDATE SET source_reservation_id=excluded.source_reservation_id,status=excluded.status,reserved_at=excluded.reserved_at,canceled_at=excluded.canceled_at,observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload,shift_key=excluded.shift_key,shift_core_key=excluded.shift_core_key""", (str(rid), sid, uid, status, first(item, "reserved_at", "created_at"), canceled_at, now(), run_id, dumps(payload), reservation_shift_key, reservation_core_key))
         for sid in params.get("shift_ids", []):
             expected = db.scalar("SELECT booked_count FROM shifts WHERE source_shift_id=?", (str(sid),))
             if expected is None:
@@ -435,7 +442,14 @@ def sync_reservations(db: Database, client: Any, params: dict[str, Any] | None =
                 details = {"shift_id": str(sid), "booked_count": int(expected), "reservation_rows": actual}
                 db.issue(run_id, "blocking", "RESERVATION_COUNT_MISMATCH", "shift", str(sid), details)
                 db.issue(run_id, "warning", "RESERVATION_COUNT_MISMATCH_RUN", "sync_run", str(run_id), details)
-        return written
+                continue
+            if complete and not dry_run and str(sid) not in invalid_shifts:
+                user_ids = observed.get(str(sid), set())
+                current = db.rows("SELECT source_user_id FROM shift_reservations WHERE source_shift_id=? AND status NOT IN ('canceled','cancelled')", (sid,))
+                for row in current:
+                    if row["source_user_id"] not in user_ids:
+                        db.conn.execute("UPDATE shift_reservations SET status='canceled',canceled_at=?,observed_at=?,sync_run_id=? WHERE source_shift_id=? AND source_user_id=?", (now(), now(), run_id, sid, row["source_user_id"]))
+        return len(reservations)
 
     return run_job(db, "shift_reservations", client, params, batch_id, process)
 

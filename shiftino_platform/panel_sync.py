@@ -1,0 +1,246 @@
+from __future__ import annotations
+
+import ctypes
+import os
+import threading
+from contextlib import closing
+from datetime import date, datetime, timedelta
+from io import BytesIO
+from pathlib import Path
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from tools.import_shift_export import import_shift_export
+
+from .db import Database, now
+from .jobs import sync_attendance, sync_reservations, sync_shifts, sync_user_groups
+from .sources import CdpClient, SourceError
+
+
+PANEL_UPDATE = "panel_update"
+SOURCES = {
+    "shifts": sync_shifts,
+    "shift_reservations": sync_reservations,
+    "user_groups": sync_user_groups,
+    "attendance": sync_attendance,
+}
+LIVE_SOURCES = ("shifts", "shift_reservations", "user_groups")
+MAX_WORKBOOK_SIZE = 32 * 1024 * 1024
+RUN_COLUMNS = "id,source_key,requested_from,requested_to,status,started_at,finished_at,rows_written,error_code,error_message"
+
+
+def default_range() -> tuple[str, str]:
+    today = datetime.now(ZoneInfo("Asia/Tehran")).date()
+    start = today - timedelta(days=(today.weekday() + 2) % 7)
+    return start.isoformat(), (start + timedelta(days=6)).isoformat()
+
+
+def validate_range(date_from: object, date_to: object) -> tuple[str, str]:
+    try:
+        start = date.fromisoformat(date_from)
+        end = date.fromisoformat(date_to)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("Choose valid start and end dates.") from exc
+    if start > end:
+        raise ValueError("The end date must be on or after the start date.")
+    return start.isoformat(), end.isoformat()
+
+
+def _process_running(pid: int, started_at: str) -> bool:
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
+    kernel.GetProcessTimes.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ctypes.get_last_error() != 87  # ERROR_INVALID_PARAMETER for a missing PID
+    try:
+        if kernel.WaitForSingleObject(handle, 0) == 0:
+            return False
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if kernel.GetProcessTimes(handle, *(ctypes.byref(value) for value in times)):
+            created = times[0]
+            ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
+            process_start = ticks / 10_000_000 - 11_644_473_600
+            try:
+                run_start = datetime.fromisoformat(started_at).timestamp()
+            except (TypeError, ValueError):
+                return True
+            return process_start <= run_start + 2
+        return True
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _dead_owner(owner: str, started_at: str) -> bool:
+    prefix = owner.partition(":")[0]
+    return prefix.isdecimal() and int(prefix) > 0 and not _process_running(int(prefix), started_at)
+
+
+def recover_interrupted_runs(db: Database) -> None:
+    """Close runs owned by exited processes and release their locks."""
+    stale_batches = [
+        row["batch_id"]
+        for row in db.rows("SELECT batch_id,started_at FROM sync_runs WHERE source_key=? AND status='running'", (PANEL_UPDATE,))
+        if row["batch_id"] and _dead_owner(row["batch_id"], row["started_at"])
+    ]
+    stale_locks = [
+        row for row in db.rows("SELECT lock_key,owner,acquired_at FROM sync_locks")
+        if _dead_owner(row["owner"], row["acquired_at"])
+    ]
+    if not stale_batches and not stale_locks:
+        return
+    update = """UPDATE sync_runs SET status='failed',finished_at=?,
+        error_code='INTERRUPTED',error_message='The update was interrupted. Start it again to retry.'
+        WHERE status IN ('queued','running') AND """
+    stamp = now()
+    with db.transaction() as conn:
+        for batch in stale_batches:
+            conn.execute(update + "batch_id=?", (stamp, batch))
+        for row in stale_locks:
+            parts = row["owner"].split(":")
+            if len(parts) > 1 and parts[1].isdecimal():
+                conn.execute(update + "id=?", (stamp, int(parts[1])))
+            conn.execute("DELETE FROM sync_locks WHERE lock_key=? AND owner=?", (row["lock_key"], row["owner"]))
+
+
+class UpdateInProgress(Exception):
+    def __init__(self, run_id: int):
+        super().__init__("An update is already running.")
+        self.run_id = run_id
+
+
+class PanelSync:
+    def __init__(self, db: Database):
+        self.db = db
+
+    def status(self, run_id: int | None = None) -> dict | None:
+        where = "source_key=?"
+        args = [PANEL_UPDATE]
+        if run_id is not None:
+            where += " AND id=?"
+            args.append(run_id)
+        batch = self.db.rows(f"SELECT {RUN_COLUMNS},batch_id FROM sync_runs WHERE {where} ORDER BY id DESC LIMIT 1", args)
+        if not batch:
+            return None
+        run = batch[0]
+        run["steps"] = self.db.rows(
+            f"SELECT {RUN_COLUMNS} FROM sync_runs WHERE batch_id=? AND id<>? ORDER BY id",
+            (run.pop("batch_id"), run["id"]),
+        )
+        return run
+
+    def start(
+        self,
+        date_from: str,
+        date_to: str,
+        sources: tuple[str, ...],
+        workbook: bytes | Path | None = None,
+    ) -> int:
+        if not sources and workbook is None:
+            raise ValueError("Select at least one source or choose an Excel file.")
+        batch = f"{os.getpid()}:{uuid4().hex}"
+        with self.db.transaction() as conn:
+            cursor = conn.execute(
+                """INSERT INTO sync_runs(batch_id,source_key,requested_from,requested_to,status,started_at)
+                   SELECT ?,?,?,?,'running',? WHERE NOT EXISTS (
+                   SELECT 1 FROM sync_runs WHERE source_key=? AND status='running')""",
+                (batch, PANEL_UPDATE, date_from, date_to, now(), PANEL_UPDATE),
+            )
+            if not cursor.rowcount:
+                row = conn.execute("SELECT id FROM sync_runs WHERE source_key=? AND status='running' LIMIT 1", (PANEL_UPDATE,)).fetchone()
+                raise UpdateInProgress(row[0])
+            run_id = int(cursor.lastrowid)
+        try:
+            threading.Thread(
+                target=self._run, args=(run_id, batch, date_from, date_to, sources, workbook), daemon=True,
+            ).start()
+        except RuntimeError as exc:
+            self.db.finish_run(run_id, "failed", 0, 0, 0, str(exc), "START_FAILED")
+            raise
+        return run_id
+
+    def _run(
+        self, run_id: int, batch: str, date_from: str, date_to: str, sources: tuple[str, ...],
+        workbook: bytes | Path | None,
+    ) -> None:
+        params = {"date_from": date_from, "date_to": date_to}
+        try:
+            with closing(Database(self.db.path)) as db:
+                client = CdpClient()
+                shift_data_ready = True
+                shift_ids = None
+                connection_error = None
+                if sources:
+                    try:
+                        client.admin_tab()
+                    except SourceError as exc:
+                        connection_error = exc
+                for source in sources:
+                    error = connection_error
+                    if not error and source == "shift_reservations" and not shift_data_ready:
+                        error = SourceError("Reservations were skipped because the shift update was incomplete.", "SHIFTS_INCOMPLETE")
+                    if error:
+                        step_id = db.create_run(source, batch, date_from, date_to)
+                        db.finish_run(step_id, "failed", 0, 0, 0, str(error), error.code)
+                        continue
+                    source_params = {**params, "shift_ids": shift_ids} if source == "shift_reservations" and shift_ids is not None else params
+                    result = SOURCES[source](db, client, source_params, batch)
+                    if source == "shifts":
+                        shift_data_ready = result["status"] == "succeeded"
+                        if shift_data_ready:
+                            shift_ids = [
+                                row["source_shift_id"] for row in db.rows(
+                                    """SELECT source_shift_id FROM shifts
+                                      WHERE sync_run_id=? AND canceled_at IS NULL ORDER BY start_at""",
+                                    (result["run_id"],),
+                                )
+                            ]
+                if workbook is not None:
+                    self._import_workbook(db, batch, date_from, date_to, workbook)
+                steps = db.rows(
+                    "SELECT status,pages_read,rows_read,rows_written FROM sync_runs WHERE batch_id=? AND id<>?",
+                    (batch, run_id),
+                )
+                states = {step["status"] for step in steps}
+                status = "succeeded" if states == {"succeeded"} else "failed" if states == {"failed"} else "partial"
+                db.finish_run(
+                    run_id, status, *(sum(step[key] for step in steps) for key in ("pages_read", "rows_read", "rows_written")),
+                    error="Review each source below." if status != "succeeded" else None,
+                )
+        except Exception as exc:
+            self.db.finish_run(run_id, "failed", 0, 0, 0, str(exc), "UPDATE_FAILED")
+
+    @staticmethod
+    def _import_workbook(db: Database, batch: str, date_from: str, date_to: str, workbook: bytes | Path) -> None:
+        step_id = db.create_run("attendance_workbook", batch, date_from, date_to)
+        try:
+            file = BytesIO(workbook) if isinstance(workbook, bytes) else workbook
+            stats = import_shift_export(file, db, date_from, date_to, step_id)["stats"]
+        except Exception as exc:
+            db.finish_run(step_id, "failed", 0, 0, 0, str(exc), "WORKBOOK_IMPORT_FAILED")
+            return
+        message = None
+        if stats["unmatched_shifts"] or stats["invalid_rows"]:
+            message = (
+                f'{stats["unmatched_shifts"]} rows needed a workbook shift record. '
+                f'{stats["invalid_rows"]} invalid rows were skipped. See Quality issues for details.'
+            )
+        elif not stats["attendance"]:
+            message = "Reservations were imported. The workbook has no attendance statuses in this range."
+        db.finish_run(step_id, "partial" if message else "succeeded", 1, stats["rows"], stats["reservations"], message)
