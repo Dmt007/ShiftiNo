@@ -146,7 +146,14 @@ def main() -> None:
                 capacity = int(float(text(get("ظرفیت کل")) or 0)) if "ظرفیت کل" in index else 0
                 active = 1 if text(get("فعال")) in {"بله", "1", "true"} else 0
                 db.conn.execute("""INSERT OR IGNORE INTO shifts(source_shift_id,task_name,title,start_at,end_at,total_capacity,booked_count,is_active,first_seen_at,last_seen_at,source_payload,location_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (sid, task, title, start, end, capacity, 0, active, stamp, stamp, dumps({"source": "shift_export", "task": task, "title": title}), text(get("آدرس"))))
-            uid = text(get("کد پرسنلی")) or text(get("موبایل")) or text(get("نام کامل"))
+            employee_value = text(get("کد پرسنلی"))
+            mobile_value = text(get("موبایل"))
+            existing_user = None
+            if employee_value:
+                existing_user = db.conn.execute("SELECT source_user_id FROM users WHERE employee_code=? ORDER BY id LIMIT 1", (employee_value,)).fetchone()
+            if not existing_user and mobile_value:
+                existing_user = db.conn.execute("SELECT source_user_id FROM users WHERE mobile=? ORDER BY id LIMIT 1", (mobile_value,)).fetchone()
+            uid = existing_user[0] if existing_user else (employee_value or mobile_value or text(get("نام کامل")))
             if not uid:
                 continue
             name, mobile, employee = text(get("نام کامل")), text(get("موبایل")), text(get("کد پرسنلی"))
