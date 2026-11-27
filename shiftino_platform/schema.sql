@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS shifts (
 
 CREATE INDEX IF NOT EXISTS idx_shifts_start ON shifts(start_at);
 CREATE INDEX IF NOT EXISTS idx_shifts_task_start ON shifts(task_name, start_at);
+CREATE INDEX IF NOT EXISTS idx_shifts_date_task_location ON shifts(start_at, task_name, location_name, is_active);
 
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -151,6 +152,7 @@ CREATE TABLE IF NOT EXISTS shift_reservations (
 
 CREATE INDEX IF NOT EXISTS idx_reservations_shift ON shift_reservations(source_shift_id);
 CREATE INDEX IF NOT EXISTS idx_reservations_user ON shift_reservations(source_user_id);
+CREATE INDEX IF NOT EXISTS idx_reservations_shift_status_user ON shift_reservations(source_shift_id, status, source_user_id);
 
 CREATE TABLE IF NOT EXISTS attendance_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -168,6 +170,7 @@ CREATE TABLE IF NOT EXISTS attendance_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_attendance_user_time ON attendance_events(source_user_id, event_at);
+CREATE INDEX IF NOT EXISTS idx_attendance_shift_status_user ON attendance_events(source_shift_id, status, source_user_id);
 
 CREATE TABLE IF NOT EXISTS plans (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
