@@ -166,6 +166,10 @@ def main() -> None:
             attendance_raw = text(get("وضعیت حضور"))
             attendance = canonical_attendance(attendance_raw, start)
             if attendance_raw:
+                # The Excel export is one row per person and shift. Replace older
+                # endpoint events for this same person-shift pair before writing
+                # the authoritative current status.
+                db.conn.execute("DELETE FROM attendance_events WHERE source_user_id=? AND source_shift_id=?", (uid, sid))
                 eid = stable("attendance", [sid, uid, attendance_raw, text(get("ساعات حضور"))])
                 db.conn.execute("""INSERT INTO attendance_events(source_event_id,source_user_id,source_shift_id,event_type,event_at,status,observed_at,source_payload) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_event_id) DO UPDATE SET source_user_id=excluded.source_user_id,source_shift_id=excluded.source_shift_id,event_type=excluded.event_type,event_at=excluded.event_at,status=excluded.status,observed_at=excluded.observed_at,source_payload=excluded.source_payload""", (eid, uid, sid, "attendance_status", start, attendance, stamp, dumps({"attendance_status_raw": attendance_raw, "hours_present": text(get("ساعات حضور")), "row": dict(zip(headers, values))})))
                 stats["attendance"] += 1
