@@ -89,7 +89,7 @@ def canonical_attendance(value: str | None) -> str:
         "حضور ناقص": "present_partial",
         "در حال حضور": "in_progress",
         "عدم حضور": "absent",
-        "در انتظار": "pending",
+        "در انتظار": "absent",
     }
     return mapping.get(value or "", "unknown")
 
