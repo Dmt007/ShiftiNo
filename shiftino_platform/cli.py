@@ -63,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     panel = sub.add_parser("serve")
     panel.add_argument("--host", default="127.0.0.1")
-    panel.add_argument("--port", type=int, default=8787)
+    panel.add_argument("--port", type=int, default=8790)
     return parser
 
 

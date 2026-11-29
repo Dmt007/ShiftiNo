@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS shifts (
 CREATE INDEX IF NOT EXISTS idx_shifts_start ON shifts(start_at);
 CREATE INDEX IF NOT EXISTS idx_shifts_task_start ON shifts(task_name, start_at);
 CREATE INDEX IF NOT EXISTS idx_shifts_date_task_location ON shifts(start_at, task_name, location_name, is_active);
+CREATE INDEX IF NOT EXISTS idx_shifts_last_seen ON shifts(last_seen_at);
 
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -108,6 +109,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_name ON users(name);
+CREATE INDEX IF NOT EXISTS idx_users_last_seen ON users(last_seen_at);
 
 CREATE TABLE IF NOT EXISTS user_groups (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -119,6 +121,8 @@ CREATE TABLE IF NOT EXISTS user_groups (
   sync_run_id INTEGER REFERENCES sync_runs(id),
   source_payload TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_user_groups_last_seen ON user_groups(last_seen_at);
 
 CREATE TABLE IF NOT EXISTS user_group_memberships (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -133,10 +137,13 @@ CREATE TABLE IF NOT EXISTS user_group_memberships (
 );
 
 CREATE INDEX IF NOT EXISTS idx_memberships_current ON user_group_memberships(source_group_id, is_current);
+CREATE INDEX IF NOT EXISTS idx_memberships_user ON user_group_memberships(source_user_id, is_current);
+CREATE INDEX IF NOT EXISTS idx_memberships_observed ON user_group_memberships(observed_at);
 
 CREATE TABLE IF NOT EXISTS shift_reservations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   source_reservation_id TEXT,
+  workbook_reservation_id TEXT,
   source_shift_id TEXT NOT NULL,
   source_user_id TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'reserved',
@@ -152,7 +159,9 @@ CREATE TABLE IF NOT EXISTS shift_reservations (
 
 CREATE INDEX IF NOT EXISTS idx_reservations_shift ON shift_reservations(source_shift_id);
 CREATE INDEX IF NOT EXISTS idx_reservations_user ON shift_reservations(source_user_id);
+CREATE INDEX IF NOT EXISTS idx_reservations_source ON shift_reservations(source_reservation_id,source_user_id);
 CREATE INDEX IF NOT EXISTS idx_reservations_shift_status_user ON shift_reservations(source_shift_id, status, source_user_id);
+CREATE INDEX IF NOT EXISTS idx_reservations_observed ON shift_reservations(observed_at);
 
 CREATE TABLE IF NOT EXISTS attendance_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -171,6 +180,7 @@ CREATE TABLE IF NOT EXISTS attendance_events (
 
 CREATE INDEX IF NOT EXISTS idx_attendance_user_time ON attendance_events(source_user_id, event_at);
 CREATE INDEX IF NOT EXISTS idx_attendance_shift_status_user ON attendance_events(source_shift_id, status, source_user_id);
+CREATE INDEX IF NOT EXISTS idx_attendance_observed ON attendance_events(observed_at);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_attendance_user_shift ON attendance_events(source_user_id, source_shift_id) WHERE source_shift_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS plans (
@@ -180,6 +190,8 @@ CREATE TABLE IF NOT EXISTS plans (
   location_code TEXT NOT NULL,
   shift_code TEXT NOT NULL,
   plan_value INTEGER NOT NULL CHECK (plan_value >= 0),
+  capacity_plan_value INTEGER CHECK (capacity_plan_value >= 0),
+  attendance_plan_value INTEGER CHECK (attendance_plan_value >= 0),
   source TEXT NOT NULL DEFAULT 'user',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,

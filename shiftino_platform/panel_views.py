@@ -1,6 +1,27 @@
 from __future__ import annotations
 
+from html import escape
+
 from .panel_ui import PAGE_SIZE, filters, layout, link, page_number, paging, stats, table, with_query
+
+PLAN_COLUMNS = {
+    "work_date": "Date", "department": "Department", "location_code": "Location",
+    "shift_code": "Shift period", "capacity_plan_value": "Capacity plan",
+    "attendance_plan_value": "Attendance plan", "source": "Source",
+}
+
+
+def user_group_filter(groups: list[dict], selected: str) -> str:
+    options = ['<option value="">All groups</option>']
+    for group in groups:
+        group_id = group["source_group_id"]
+        current = " selected" if group_id == selected else ""
+        options.append(f'<option value="{escape(group_id)}"{current}>{escape(group["name"])}</option>')
+    return (
+        '<form class="filters panel" method="get" action="/users" aria-label="Filter users">'
+        f'<label>Group<select name="group">{"".join(options)}</select></label>'
+        '<button class="primary">Apply filter</button></form>'
+    )
 
 
 def overview(data: dict) -> str:
@@ -13,7 +34,7 @@ def overview(data: dict) -> str:
         ("Open capacity", m["open"], "good"),
         ("Present", m["present"] or 0, "good"),
         ("Absent", m["absent"] or 0, "warn"),
-        ("Attendance rate", f"{attendance_rate:.1f}%" if attendance_rate is not None else None, "good"),
+        ("Attendance rate vs plan", f"{attendance_rate:.1f}%" if attendance_rate is not None else None, "good"),
     ))
     capacity = table(
         "Latest capacity by work date", data["latest"],
@@ -42,7 +63,7 @@ def overview(data: dict) -> str:
     content = (
         indicators
         + '<p class="overview-notes">'
-        + f'{m["pending"] or 0:,} attendance records pending · {m["over_capacity"] or 0:,} shifts above capacity'
+        + f'{m["over_capacity"] or 0:,} shifts above capacity'
         + '</p>' + f'<div class="overview-capacity">{capacity}</div>'
         + f'<div class="dashboard-split">{runs}{issues}</div>' + exports
     )
@@ -84,21 +105,21 @@ def report(
 
 
 def plans(rows: list[dict], requested_page: str) -> str:
-    form = """<section class="panel data-panel"><header class="section-heading"><h2>Set an attendance target</h2></header>
+    form = """<section class="panel data-panel"><header class="section-heading"><h2>Set daily plans</h2></header>
 <form class="plan-form" method="post" action="/plans">
 <label>Date<input name="work_date" type="date" required></label>
 <label>Department<input name="department" required></label>
 <label>Location<input name="location_code" required></label>
 <label>Shift period<select name="shift_code"><option value="AM">Day</option><option value="PM">Night</option></select></label>
-<label>Planned attendance<input name="plan_value" type="number" min="0" step="1" required></label>
+<label>Capacity plan<input name="capacity_plan_value" type="number" min="0" step="1"></label>
+<label>Attendance plan<input name="attendance_plan_value" type="number" min="0" step="1"></label>
 <button class="primary">Save plan</button></form></section>"""
     page = page_number(requested_page, len(rows))
     visible = rows[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]
     saved = table(
-        "Saved plans", visible,
-        {"work_date": "Date", "department": "Department", "location_code": "Location",
-         "shift_code": "Shift period", "plan_value": "Plan", "source": "Source"},
+        "Saved plans", visible, PLAN_COLUMNS,
+        actions=link("/api/export/plans.xlsx", "Download Excel"),
         footer=paging("/plans", {}, page, len(rows), "plans"),
-        empty="No attendance targets have been saved yet.",
+        empty="No daily plans have been saved yet.",
     )
-    return layout("/plans", "Daily plans", "Planned attendance by date, department, location and shift period.", form + saved)
+    return layout("/plans", "Daily plans", "Set capacity and attendance targets by date, department, location and shift period. Fill in the targets you want to update.", form + saved)

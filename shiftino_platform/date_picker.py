@@ -7,17 +7,17 @@ input.shiftino-date::-webkit-calendar-picker-indicator { display: none }
 .date-picker-field label { min-width: 0 }
 .date-picker-field input { min-width: 0; width: 100% }
 .date-picker-field .date-picker-trigger, #shiftino-calendar button {
-    font: inherit; cursor: pointer; color: var(--ink, #182437); background: #fff;
-    border: 1px solid var(--line, #dce5f2); border-radius: 8px; min-height: 40px;
+    font: inherit; cursor: pointer; color: var(--ink); background: var(--surface);
+    border: 1px solid var(--line); border-radius: 8px; min-height: 40px;
 }
 .date-picker-field .date-picker-trigger { padding: 0 8px }
 #shiftino-calendar, #shiftino-calendar * { box-sizing: border-box }
 #shiftino-calendar {
-    width: min(340px, calc(100% - 24px)); border: 1px solid #dce5f2;
-    border-radius: 14px; padding: 16px; color: #182437; direction: ltr;
-    background: #fff; box-shadow: 0 12px 36px #15223830;
+    width: min(340px, calc(100% - 24px)); border: 1px solid var(--line);
+    border-radius: 14px; padding: 16px; color: var(--ink); direction: ltr;
+    background: var(--surface); box-shadow: 0 12px 36px var(--dialog-shadow);
 }
-#shiftino-calendar::backdrop { background: #15223855 }
+#shiftino-calendar::backdrop { background: var(--dialog-backdrop) }
 .calendar-header, .calendar-footer {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
@@ -26,16 +26,16 @@ input.shiftino-date::-webkit-calendar-picker-indicator { display: none }
     display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 3px; margin: 12px 0; text-align: center;
 }
-.calendar-grid span { font-size: 12px; color: #54657a }
+.calendar-grid span { font-size: 12px; color: var(--muted) }
 #shiftino-calendar .calendar-grid button { padding: 0; border-color: transparent }
-#shiftino-calendar button:hover:not(:disabled) { background: #edf3ff }
+#shiftino-calendar button:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--accent-tint) }
 #shiftino-calendar button:focus-visible, .date-picker-trigger:focus-visible {
-    outline: 2px solid #285ab4; outline-offset: 2px;
+    outline: 2px solid var(--focus); outline-offset: 2px;
 }
-#shiftino-calendar button[aria-pressed="true"] { background: #285ab4; color: white }
-#shiftino-calendar button[aria-current="date"]:not([aria-pressed="true"]) { border-color: #285ab4 }
+#shiftino-calendar button[aria-pressed="true"] { background: var(--primary); color: var(--primary-foreground) }
+#shiftino-calendar button[aria-current="date"]:not([aria-pressed="true"]) { border-color: var(--focus) }
 #shiftino-calendar button:disabled { opacity: .45; cursor: default }
-#shiftino-calendar .outside:not([aria-pressed="true"]) { color: #63758a }
+#shiftino-calendar .outside:not([aria-pressed="true"]) { color: var(--muted) }
 </style>
 <dialog id="shiftino-calendar" aria-labelledby="calendar-month">
   <div class="calendar-header">

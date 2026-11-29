@@ -12,15 +12,15 @@ def sync_page(date_from: str, date_to: str) -> str:
   <label>To<input name="date_to" type="date" value="{date_to}" required></label>
 </div>
 <fieldset><legend>Live from Shiftino</legend>
-  <label class="check"><input name="live" type="checkbox" checked>Shift capacity and reservations</label>
+  <label class="check"><input name="live" type="checkbox" checked>Shift capacity, reservations and attendance</label>
   <label class="check"><input name="groups" type="checkbox">Users and group memberships</label>
-  <div class="connection"><p id="connection-status" role="status">Checking connected Chrome…</p>
+  <div class="connection"><p id="connection-status" role="status">Checking Chrome…</p>
   <div><button type="button" id="open-shiftino">Open Shiftino</button>
   <button type="button" id="check-connection">Check connection</button></div></div>
 </fieldset>
 <div class="workbook"><label for="workbook">Attendance workbook <span>Optional</span></label>
   <input id="workbook" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
-  <p>Use the .xlsx file from Shiftino’s Export button. Clear the live sources to import the file by itself.</p>
+  <p>Live updates download the attendance workbook from Shiftino. Choose a file to use it for attendance, or clear the live sources to import it by itself.</p>
 </div>
 <button class="primary" type="submit" id="start-update">Start update</button>
 <p id="update-error" role="alert" hidden></p>
@@ -40,7 +40,7 @@ SYNC_STYLE = """
 .update-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;align-items:start}
 .date-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .date-fields label,.workbook>label{display:grid;gap:6px;font-size:13px;color:var(--ink);font-weight:650}
-.date-fields input,#workbook{min-width:0;width:100%;border:1px solid var(--line);border-radius:8px;padding:8px;background:#fafafa;color:var(--ink);font-size:13px}
+.date-fields input,#workbook{min-width:0;width:100%;border:1px solid var(--field-border);border-radius:8px;padding:8px;background:var(--field);color:var(--ink);font-size:13px}
 .update-grid fieldset{border:1px solid var(--line);border-radius:10px;margin:18px 0 0;padding:12px;min-inline-size:0}
 .update-grid legend{font-size:13px;font-weight:650;color:var(--ink);padding:0 4px}
 .check{display:flex;align-items:center;gap:8px;font-size:14px;margin:4px 0 9px}
@@ -48,13 +48,13 @@ SYNC_STYLE = """
 .connection{padding-top:9px;border-top:1px solid var(--line)}.connection div{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .workbook{margin:17px 0}.workbook>label{display:flex;justify-content:space-between;margin-bottom:6px}.workbook span{color:var(--muted);font-weight:400}
 .workbook p{margin-top:6px}
-#update-error{color:#a12c36;font-size:13px;margin:10px 0 0}
+#update-error{color:var(--bad);font-size:13px;margin:10px 0 0}
 #run-summary{min-height:1.45em}#run-steps{list-style:none;margin:12px 0 0;padding:0}
 #run-steps li{padding:10px 0;border-top:1px solid var(--line);font-size:13px}
 .step-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
 .step-detail{margin:4px 0 0;color:var(--muted);overflow-wrap:anywhere}
-.step-status{font-weight:650;color:#35579d}.step-status[data-status="succeeded"]{color:#206b4d}
-.step-status[data-status="partial"]{color:#915c14}.step-status[data-status="failed"]{color:#a12c36}
+.step-status{font-weight:650;color:var(--info)}.step-status[data-status="succeeded"]{color:var(--good)}
+.step-status[data-status="partial"]{color:var(--warn)}.step-status[data-status="failed"]{color:var(--bad)}
 .run-links{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px}.run-links a{font-size:13px}
 @media(max-width:960px){.update-grid{grid-template-columns:1fr}}
 @media(max-width:540px){.date-fields{grid-template-columns:1fr}}
@@ -103,7 +103,8 @@ function renderRun(run) {
     submit.disabled = running;
     submit.textContent = running ? 'Update running…' : 'Start update';
     runSummary.textContent = run
-        ? `${labels[run.status] || run.status} · ${run.requested_from} to ${run.requested_to}`
+        ? `${labels[run.status] || run.status} · ${run.requested_from} to ${run.requested_to}${
+            running && run.error_message ? ` · ${run.error_message}` : ''}`
         : 'No updates yet.';
     steps.replaceChildren();
     if (!run) return;
@@ -128,7 +129,7 @@ function renderRun(run) {
         }
         steps.append(item);
     }
-    if (run.error_message && (run.error_code || !run.steps.length)) {
+    if (!running && run.error_message && (run.error_code || !run.steps.length)) {
         const notice = document.createElement('li');
         notice.textContent = run.error_message;
         steps.append(notice);
@@ -143,7 +144,16 @@ async function poll(runId) {
         if (version !== pollVersion) return;
         if (!response.ok) throw Error(data.error);
         renderRun(data.run);
+        const update = data.last_data_update;
+        const lastUpdate = document.querySelector('#last-data-update');
+        if (update && lastUpdate && lastUpdate.querySelector('time')?.dateTime !== update.datetime) {
+            const time = document.createElement('time');
+            time.dateTime = update.datetime;
+            time.textContent = update.label;
+            lastUpdate.replaceChildren(time);
+        }
         if (data.run?.status === 'running') statusTimer = setTimeout(() => poll(data.run.id), 1800);
+        else if (runId) checkConnection();
     } catch {
         if (version !== pollVersion) return;
         runSummary.textContent = 'Connection lost. Checking update status again…';
@@ -197,7 +207,7 @@ openShiftino.addEventListener('click', async () => {
         const {data} = await request('/api/sync/open-shiftino', {method: 'POST'});
         connection.textContent = data.message;
     } catch {
-        connection.textContent = 'Could not open Shiftino in connected Chrome.';
+        connection.textContent = 'Could not open Shiftino in Chrome.';
     } finally {
         openShiftino.disabled = false;
     }

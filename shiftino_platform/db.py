@@ -11,6 +11,7 @@ from typing import Any, Iterable, Iterator
 
 from .keys import shift_core_key, shift_key
 from .locations import known_location, report_location
+from .report_dimensions import attendance_outcome, booking_kind
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB = ROOT / "data" / "shiftino.db"
@@ -38,6 +39,8 @@ class Database:
         self.conn = sqlite3.connect(self.path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.create_function("report_location", 2, report_location, deterministic=True)
+        self.conn.create_function("report_booking_kind", 1, booking_kind, deterministic=True)
+        self.conn.create_function("report_attendance_outcome", 5, attendance_outcome, deterministic=True)
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.execute("PRAGMA journal_mode = WAL")
         self._lock = threading.RLock()
@@ -65,6 +68,8 @@ class Database:
             "plans": {
                 "created_at": "TEXT",
                 "updated_at": "TEXT",
+                "capacity_plan_value": "INTEGER CHECK (capacity_plan_value >= 0)",
+                "attendance_plan_value": "INTEGER CHECK (attendance_plan_value >= 0)",
             },
             "shifts": {
                 "location_code": "TEXT",
@@ -73,6 +78,7 @@ class Database:
                 "shift_core_key": "TEXT",
             },
             "shift_reservations": {
+                "workbook_reservation_id": "TEXT",
                 "shift_key": "TEXT",
                 "shift_core_key": "TEXT",
             },
@@ -86,7 +92,13 @@ class Database:
             for name, definition in columns.items():
                 if name not in existing:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+            if table == "plans" and "attendance_plan_value" not in existing:
+                self.conn.execute("UPDATE plans SET attendance_plan_value=plan_value")
         stamp = now()
+        self.conn.execute("""UPDATE attendance_events
+            SET status='pending'
+            WHERE status='absent'
+              AND json_extract(source_payload,'$.attendance_status_raw') IN ('در انتظار','pending')""")
         self.conn.execute("UPDATE plans SET created_at=COALESCE(created_at,?), updated_at=COALESCE(updated_at,?)", (stamp, stamp))
         for row in self.conn.execute("SELECT id,title,start_at,end_at,task_name,task_id,source_payload,location_name,location_code FROM shifts"):
             try:
@@ -125,6 +137,7 @@ class Database:
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_shifts_join_key ON shifts(shift_key)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_shifts_core_key ON shifts(shift_core_key)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_reservations_join_key ON shift_reservations(shift_key)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_reservations_workbook_id ON shift_reservations(workbook_reservation_id,source_user_id)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_attendance_join_key ON attendance_events(shift_key)")
 
     @contextmanager
@@ -233,17 +246,27 @@ class Database:
 
     def upsert_plans(self, rows: Iterable[dict[str, Any]]) -> None:
         stamp = now()
+        def values(row: dict[str, Any]) -> tuple[Any, ...]:
+            attendance = row.get("attendance_plan_value", row.get("plan_value"))
+            capacity = row.get("capacity_plan_value")
+            return (
+                row["work_date"], row["department"], row["location_code"], row["shift_code"],
+                int(attendance) if attendance is not None else 0,
+                int(capacity) if capacity is not None else None,
+                int(attendance) if attendance is not None else None,
+                row.get("source", "user"), stamp, stamp,
+            )
+
         with self.transaction() as conn:
             conn.executemany(
-                """INSERT INTO plans(work_date,department,location_code,shift_code,plan_value,source,created_at,updated_at)
-                   VALUES(?,?,?,?,?,?,?,?)
+                """INSERT INTO plans(work_date,department,location_code,shift_code,plan_value,capacity_plan_value,attendance_plan_value,source,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(work_date,department,location_code,shift_code) DO UPDATE SET
-                     plan_value=excluded.plan_value,source=excluded.source,updated_at=excluded.updated_at""",
-                (
-                    (row["work_date"], row["department"], row["location_code"], row["shift_code"],
-                     int(row["plan_value"]), row.get("source", "user"), stamp, stamp)
-                    for row in rows
-                ),
+                     plan_value=COALESCE(excluded.attendance_plan_value,plans.plan_value),
+                     capacity_plan_value=COALESCE(excluded.capacity_plan_value,plans.capacity_plan_value),
+                     attendance_plan_value=COALESCE(excluded.attendance_plan_value,plans.attendance_plan_value),
+                     source=excluded.source,updated_at=excluded.updated_at""",
+                (values(row) for row in rows),
             )
 
     def acquire_lock(self, lock_key: str, source_key: str, owner: str) -> bool:

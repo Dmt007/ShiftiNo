@@ -14,17 +14,18 @@ from tools.import_shift_export import import_shift_export
 
 from .db import Database, now
 from .jobs import sync_attendance, sync_reservations, sync_shifts, sync_user_groups
-from .sources import CdpClient, SourceError
+from .sources import BROWSER_SESSION_ERRORS, CdpClient, SourceError
 
 
 PANEL_UPDATE = "panel_update"
+ATTENDANCE_WORKBOOK = "attendance_workbook"
 SOURCES = {
     "shifts": sync_shifts,
     "shift_reservations": sync_reservations,
     "user_groups": sync_user_groups,
     "attendance": sync_attendance,
 }
-LIVE_SOURCES = ("shifts", "shift_reservations", "user_groups")
+LIVE_SOURCES = ("shifts", "shift_reservations", ATTENDANCE_WORKBOOK, "user_groups")
 MAX_WORKBOOK_SIZE = 32 * 1024 * 1024
 RUN_COLUMNS = "id,source_key,requested_from,requested_to,status,started_at,finished_at,rows_written,error_code,error_message"
 
@@ -182,13 +183,17 @@ class PanelSync:
         params = {"date_from": date_from, "date_to": date_to}
         try:
             with closing(Database(self.db.path)) as db:
-                client = CdpClient()
+                def show_browser_progress(message: str | None) -> None:
+                    with db.transaction() as conn:
+                        conn.execute("UPDATE sync_runs SET error_message=? WHERE id=?", (message, run_id))
+
+                client = CdpClient(on_progress=show_browser_progress)
                 shift_data_ready = True
                 shift_ids = None
                 connection_error = None
                 if sources:
                     try:
-                        client.admin_tab()
+                        client.wait_for_session()
                     except SourceError as exc:
                         connection_error = exc
                 for source in sources:
@@ -199,8 +204,17 @@ class PanelSync:
                         step_id = db.create_run(source, batch, date_from, date_to)
                         db.finish_run(step_id, "failed", 0, 0, 0, str(error), error.code)
                         continue
+                    if source == ATTENDANCE_WORKBOOK:
+                        show_browser_progress("Downloading the Shiftino attendance workbook…")
+                        try:
+                            self._import_workbook(db, batch, date_from, date_to, client=client)
+                        finally:
+                            show_browser_progress(None)
+                        continue
                     source_params = {**params, "shift_ids": shift_ids} if source == "shift_reservations" and shift_ids is not None else params
                     result = SOURCES[source](db, client, source_params, batch)
+                    if result.get("error_code") in BROWSER_SESSION_ERRORS:
+                        connection_error = SourceError(result["error"], result["error_code"])
                     if source == "shifts":
                         shift_data_ready = result["status"] == "succeeded"
                         if shift_data_ready:
@@ -227,11 +241,19 @@ class PanelSync:
             self.db.finish_run(run_id, "failed", 0, 0, 0, str(exc), "UPDATE_FAILED")
 
     @staticmethod
-    def _import_workbook(db: Database, batch: str, date_from: str, date_to: str, workbook: bytes | Path) -> None:
-        step_id = db.create_run("attendance_workbook", batch, date_from, date_to)
+    def _import_workbook(
+        db: Database, batch: str, date_from: str, date_to: str,
+        workbook: bytes | Path | None = None, *, client: CdpClient | None = None,
+    ) -> None:
+        step_id = db.create_run(ATTENDANCE_WORKBOOK, batch, date_from, date_to)
         try:
+            if client is not None:
+                workbook = client.shift_export(MAX_WORKBOOK_SIZE)
             file = BytesIO(workbook) if isinstance(workbook, bytes) else workbook
             stats = import_shift_export(file, db, date_from, date_to, step_id)["stats"]
+        except SourceError as exc:
+            db.finish_run(step_id, "failed", 0, 0, 0, str(exc), exc.code, retry_count=exc.retry_count)
+            return
         except Exception as exc:
             db.finish_run(step_id, "failed", 0, 0, 0, str(exc), "WORKBOOK_IMPORT_FAILED")
             return

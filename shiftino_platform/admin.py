@@ -8,32 +8,28 @@ import threading
 import time
 from datetime import datetime, timezone
 from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill
+from openpyxl.styles import Alignment
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
+from zoneinfo import ZoneInfo
 
 from .db import Database
 from .date_picker import DATE_PICKER
+from .hr_analytics import HR_EXPORT, HR_PATH, HR_VIEWS, hr_report, report_dates
+from .hr_views import render_hr_report
 from .locations import report_location
-from .panel_ui import LOGO_URL, PAGE_SIZE, layout, page_number, paging, table as render_table
-from .panel_views import overview, plans, report
-from .plans import plan_key, plan_targets
-from .panel_sync import LIVE_SOURCES, MAX_WORKBOOK_SIZE, SOURCES, PanelSync, UpdateInProgress, default_range, recover_interrupted_runs, validate_range
+from .panel_ui import DATA_UPDATE_SLOT, LOGO_URL, PAGE_SIZE, data_update_badge, layout, link, page_number, paging, table as render_table, with_query
+from .panel_views import PLAN_COLUMNS, overview, plans, report, user_group_filter
+from .plans import PLAN_DIMENSIONS, PLAN_VALUES, plan_entry, plan_key, plan_targets
+from .panel_sync import ATTENDANCE_WORKBOOK, LIVE_SOURCES, MAX_WORKBOOK_SIZE, SOURCES, PanelSync, UpdateInProgress, default_range, recover_interrupted_runs, validate_range
+from .report_dimensions import ATTENDANCE_JOIN_SQL, ATTENDANCE_OUTCOME_SQL, ATTENDANCE_RAW_SQL, BOOKING_KIND_SQL, REPORT_BOOKING_SQL, SHIFT_LOCATION_SQL, SHIFT_PERIOD_SQL
 from .sources import CdpClient, SourceError
 from .sync_page import sync_page
 from .plans import load_plan_file
+from .xlsx_export import write_sheet
 
 
-# Use the local time recorded by Shiftino in the ISO start timestamp.
-SHIFT_PERIOD_SQL = """
-    CASE
-        WHEN substr(s.start_at, 12, 5) BETWEEN '06:00' AND '08:59' THEN 'Day'
-        WHEN substr(s.start_at, 12, 5) BETWEEN '15:00' AND '20:59' THEN 'Night'
-        ELSE 'Other'
-    END
-"""
-SHIFT_LOCATION_SQL = "report_location(s.location_name, s.location_code)"
 WORKBOOK_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 SHIFT_PERFORMANCE_COLUMNS = {
@@ -45,27 +41,57 @@ SHIFT_PERFORMANCE_COLUMNS = {
     "total_capacity": "Capacity",
     "booked_count": "Booked",
     "fulfillment_rate": "Fulfillment rate",
-    "open_capacity": "Open",
-    "attendance_plan": "Plan",
+    "open_capacity": "Open slots",
+    "capacity_plan": "Capacity plan",
+    "opened_capacity": "Opened capacity",
+    "attendance_plan": "Attendance plan",
     "present_count": "Present",
-    "attendance_rate_vs_plan": "Attendance rate vs plan",
     "absent_count": "Absent",
     "attendance_rate": "Attendance rate",
+    "absent_rate_of_booked": "Absent rate of booked",
     "reserved_detail": "Reservation records",
     "canceled_detail": "Canceled",
 }
-SHIFT_PERFORMANCE_RATE_COLUMNS = ("fulfillment_rate", "attendance_rate", "attendance_rate_vs_plan")
+SHIFT_PERFORMANCE_RATE_COLUMNS = ("fulfillment_rate", "attendance_rate", "absent_rate_of_booked")
+
+
+def last_data_update(db: Database) -> dict[str, str] | None:
+    stamp = db.scalar("""SELECT MAX(updated_at) FROM (
+        SELECT MAX(last_seen_at) AS updated_at FROM shifts
+        UNION ALL SELECT MAX(last_seen_at) FROM users
+        UNION ALL SELECT MAX(last_seen_at) FROM user_groups
+        UNION ALL SELECT MAX(observed_at) FROM user_group_memberships
+        UNION ALL SELECT MAX(observed_at) FROM shift_reservations
+        UNION ALL SELECT MAX(observed_at) FROM attendance_events
+    )""")
+    if not stamp:
+        return None
+    updated = datetime.fromisoformat(stamp)
+    if updated.tzinfo is None:
+        updated = updated.replace(tzinfo=timezone.utc)
+    local = updated.astimezone(ZoneInfo("Asia/Tehran"))
+    return {"datetime": local.isoformat(timespec="seconds"), "label": f"{local:%Y-%m-%d %H:%M} Tehran"}
+
+
+def shift_attendance_counts(db: Database, where: str = "s.canceled_at IS NULL", args=()) -> dict[str, dict]:
+    rows = db.rows(f"""SELECT source_shift_id,
+        SUM(kind IS 'booked') reserved_detail, SUM(kind IS 'canceled') canceled_detail,
+        SUM(outcome IS 'present') present_count, SUM(outcome IS 'absent') absent_count
+        FROM (
+            SELECT s.source_shift_id, {BOOKING_KIND_SQL} kind, {ATTENDANCE_OUTCOME_SQL} outcome
+            FROM shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
+            {ATTENDANCE_JOIN_SQL} WHERE {where} AND {REPORT_BOOKING_SQL}
+        ) GROUP BY source_shift_id""", args)
+    return {row.pop("source_shift_id"): row for row in rows}
+
 
 def dashboard(db: Database) -> dict:
     metrics = dict(db.rows("SELECT COUNT(*) total, COALESCE(SUM(booked_count),0) reserved, COALESCE(SUM(CASE WHEN is_active=1 THEN total_capacity-booked_count ELSE 0 END),0) open FROM shifts WHERE canceled_at IS NULL")[0])
     metrics.update(dict(db.rows("SELECT SUM(CASE WHEN is_active=1 THEN 1 ELSE 0 END) active_shifts, SUM(CASE WHEN booked_count>total_capacity THEN 1 ELSE 0 END) over_capacity FROM shifts WHERE canceled_at IS NULL")[0]))
-    attendance_summary = dict(db.rows("SELECT SUM(CASE WHEN status IN ('present_full','present_partial','in_progress','partial','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل') THEN 1 ELSE 0 END) present, SUM(CASE WHEN status='absent' THEN 1 ELSE 0 END) absent, SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) pending FROM attendance_events")[0])
-    metrics.update(attendance_summary)
-    decided = int(metrics["present"] or 0) + int(metrics["absent"] or 0)
-    metrics["attendance_rate"] = round(100 * int(metrics["present"] or 0) / decided, 1) if decided else None
+    attendance_by_shift = shift_attendance_counts(db)
+    metrics["present"] = sum(row["present_count"] for row in attendance_by_shift.values())
+    metrics["absent"] = sum(row["absent_count"] for row in attendance_by_shift.values())
     runs = db.rows("SELECT source_key,status,finished_at,rows_written,retry_count,error_message FROM sync_runs ORDER BY started_at DESC LIMIT 8")
-    present_statuses = {"present_full", "present_partial", "in_progress", "partial", "full", "حضور جزئی", "درحال حضور", "در حال حضور", "حضور کامل"}
-    attendance_by_shift = {row["source_shift_id"]: int(row["attendance_count"] or 0) for row in db.rows("SELECT source_shift_id,COUNT(DISTINCT source_user_id) attendance_count FROM attendance_events WHERE status IN ('present_full','present_partial','in_progress','partial','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل') GROUP BY source_shift_id")}
     grouped = {}
     for shift in db.rows(f"""SELECT s.source_shift_id,substr(s.start_at, 1, 10) work_date,s.task_name,
         {SHIFT_LOCATION_SQL} location,s.total_capacity,s.booked_count,s.is_active,{SHIFT_PERIOD_SQL} shift_name
@@ -78,7 +104,15 @@ def dashboard(db: Database) -> dict:
         item["reserved"] += int(shift["booked_count"] or 0)
         if shift["is_active"]:
             item["open"] += int(shift["total_capacity"] or 0) - int(shift["booked_count"] or 0)
-        item["attendance_count"] += attendance_by_shift.get(shift["source_shift_id"], 0)
+        item["attendance_count"] += attendance_by_shift.get(shift["source_shift_id"], {}).get("present_count", 0)
+    present_by_plan = {}
+    for key, group in grouped.items():
+        normalized = plan_key(*key)
+        present_by_plan[normalized] = present_by_plan.get(normalized, 0) + group["attendance_count"]
+    targets = {key: target for key, target in plan_targets(db).items() if target}
+    planned = sum(targets.values())
+    present = sum(present_by_plan.get(key, 0) for key in targets)
+    metrics["attendance_rate"] = round(100 * present / planned, 1) if planned else None
     latest = sorted(grouped.values(), key=lambda row: row["work_date"], reverse=True)[:18]
     issues = db.rows("SELECT severity,rule_code,entity_type,entity_key,created_at FROM data_quality_issues WHERE resolved_at IS NULL ORDER BY id DESC LIMIT 10")
     return {"metrics": metrics, "runs": runs, "latest": latest, "issues": issues}
@@ -92,40 +126,24 @@ def shift_performance_rows(db: Database, date_from: str = "", date_to: str = "",
     if date_to:
         conditions.append("s.start_at < date(?, '+1 day')")
         args.append(date_to)
-    if task:
-        conditions.append("s.task_name=?"); args.append(task)
+    task_filter = plan_key("", task, None, "")[1]
+    location_filter = report_location(location, None) if location else ""
     if location:
         conditions.append(f"{SHIFT_LOCATION_SQL}=?")
-        args.append(report_location(location, None))
-    shifts = db.rows(f"""SELECT s.source_shift_id,substr(s.start_at, 1, 10) work_date,s.end_at,s.task_name,
+        args.append(location_filter)
+    where = " AND ".join(conditions)
+    shifts = db.rows(f"""SELECT s.source_shift_id,substr(s.start_at, 1, 10) work_date,s.task_name,
         {SHIFT_PERIOD_SQL} shift_name,{SHIFT_LOCATION_SQL} location,
         s.total_capacity,s.booked_count,s.is_active
-        FROM shifts s WHERE {' AND '.join(conditions)}
+        FROM shifts s WHERE {where}
         ORDER BY work_date DESC,s.task_name,location,shift_name""", args)
-    shift_ids = {row["source_shift_id"] for row in shifts}
-    reservations = db.rows("SELECT source_shift_id,source_user_id,status FROM shift_reservations WHERE source_shift_id IN ({})".format(",".join("?" for _ in shift_ids)), tuple(shift_ids)) if shift_ids else []
-    attendance = db.rows("SELECT source_shift_id,source_user_id,status FROM attendance_events WHERE source_shift_id IN ({})".format(",".join("?" for _ in shift_ids)), tuple(shift_ids)) if shift_ids else []
-    reserved_by_shift: dict[str, set[str]] = {}
-    canceled_by_shift: dict[str, set[str]] = {}
-    for row in reservations:
-        target = canceled_by_shift if str(row["status"]).lower() in {"canceled", "cancelled"} else reserved_by_shift
-        target.setdefault(row["source_shift_id"], set()).add(row["source_user_id"])
-    present_statuses = {"present_full", "present_partial", "in_progress", "partial", "full", "حضور جزئی", "درحال حضور", "در حال حضور", "حضور کامل"}
-    present_by_shift: dict[str, set[str]] = {}
-    absent_by_shift: dict[str, set[str]] = {}
-    for row in attendance:
-        if row["status"] in present_statuses:
-            present_by_shift.setdefault(row["source_shift_id"], set()).add(row["source_user_id"])
-        elif row["status"] == "absent":
-            absent_by_shift.setdefault(row["source_shift_id"], set()).add(row["source_user_id"])
+    if task_filter:
+        shifts = [shift for shift in shifts if plan_key("", shift["task_name"], None, "")[1] == task_filter]
+    attendance_by_shift = shift_attendance_counts(db, where, args) if shifts else {}
+    empty_attendance = {"reserved_detail": 0, "canceled_detail": 0, "present_count": 0, "absent_count": 0}
     dimensions = ("work_date", "task_name", "location", "shift_name")
     groups = {}
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     for shift in shifts:
-        sid = shift["source_shift_id"]
-        reserved = reserved_by_shift.get(sid, set())
-        present = present_by_shift.get(sid, set())
-        absent = absent_by_shift.get(sid, set()) | (reserved - present if shift["end_at"] < now else set())
         capacity = shift["total_capacity"]
         booked = shift["booked_count"]
         counts = {
@@ -133,61 +151,86 @@ def shift_performance_rows(db: Database, date_from: str = "", date_to: str = "",
             "total_capacity": capacity,
             "booked_count": booked,
             "open_capacity": max(0, capacity - booked) if shift["is_active"] else 0,
-            "reserved_detail": len(reserved),
-            "canceled_detail": len(canceled_by_shift.get(sid, set())),
-            "present_count": len(present),
-            "absent_count": len(absent),
-            "decided_count": len(present | absent),
+            "opened_capacity": capacity if shift["is_active"] else 0,
+            **attendance_by_shift.get(shift["source_shift_id"], empty_attendance),
         }
-        key = tuple(shift[field] for field in dimensions)
+        counts["unrecorded_count"] = max(
+            0, counts["reserved_detail"] - counts["present_count"] - counts["absent_count"],
+        )
+        key = plan_key(*(shift[field] for field in dimensions))
         if key not in groups:
-            groups[key] = {**dict(zip(dimensions, key)), **counts}
+            groups[key] = {**{field: shift[field] for field in dimensions}, **counts}
         else:
             for field, count in counts.items():
                 groups[key][field] += count
 
-    targets = plan_targets(db) if groups else {}
+    targets = plan_targets(db)
+    capacity_targets = plan_targets(db, "capacity")
+    for key in sorted(targets.keys() | capacity_targets.keys()):
+        day, department, site, period = key
+        if ((date_from and day < date_from) or (date_to and day > date_to)
+                or (task_filter and department != task_filter) or (location_filter and site != location_filter)):
+            continue
+        if key not in groups:
+            groups[key] = {
+                "work_date": day, "task_name": department, "location": site,
+                "shift_name": {"AM": "Day", "PM": "Night"}.get(period, period),
+                "shift_count": 0, "total_capacity": 0, "booked_count": 0, "open_capacity": 0,
+                "opened_capacity": 0, **empty_attendance,
+            }
     for key, group in groups.items():
         capacity = group["total_capacity"]
         group["fulfillment_rate"] = round(100 * group["booked_count"] / capacity, 1) if capacity else None
-        decided = group.pop("decided_count")
-        group["attendance_rate"] = round(100 * group["present_count"] / decided, 1) if decided else None
-        planned = targets.get(plan_key(*key))
+        planned = targets.get(key)
         group["attendance_plan"] = planned
-        group["attendance_rate_vs_plan"] = round(100 * group["present_count"] / planned, 1) if planned else None
-    return list(groups.values())
+        group["attendance_rate"] = round(100 * group["present_count"] / planned, 1) if planned else None
+        capacity_plan = capacity_targets.get(key)
+        group["capacity_plan"] = capacity_plan
+        booked, absent = group["booked_count"], group["absent_count"]
+        group["absent_rate_of_booked"] = round(100 * absent / booked, 1) if booked and absent <= booked else None
+    return sorted(groups.values(), key=lambda row: row["work_date"], reverse=True)
 
 
 def people_performance_rows(db: Database, date_from: str = "", date_to: str = "") -> list[dict]:
-    conditions = []
+    conditions = ["s.canceled_at IS NULL"]
     args = []
     if date_from:
-        conditions.append("date(s.start_at) >= date(?)"); args.append(date_from)
+        conditions.append("s.start_at >= date(?)"); args.append(date_from)
     if date_to:
-        conditions.append("date(s.start_at) <= date(?)"); args.append(date_to)
-    date_clause = " AND " + " AND ".join(conditions) if conditions else ""
-    return db.rows(f"""SELECT u.source_user_id,u.name,u.mobile,u.employee_code,
-        COUNT(DISTINCT CASE WHEN r.status NOT IN ('canceled','cancelled') THEN r.id END) reserved_count,
-        COUNT(DISTINCT CASE WHEN r.status IN ('canceled','cancelled') THEN r.id END) canceled_count,
-        COUNT(DISTINCT CASE WHEN a.status IN ('present_full','present_partial','in_progress','partial','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل') THEN r.id END) attended_count,
-        COUNT(DISTINCT CASE WHEN r.status NOT IN ('canceled','cancelled') AND datetime(s.end_at) < datetime('now','localtime') AND NOT EXISTS (SELECT 1 FROM attendance_events a2 WHERE a2.source_user_id=r.source_user_id AND (a2.source_shift_id=r.source_shift_id OR a2.shift_key=COALESCE(r.shift_key,s.shift_key) OR a2.shift_core_key=COALESCE(r.shift_core_key,s.shift_core_key)) AND a2.status IN ('present_full','present_partial','in_progress','partial','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل')) THEN r.id END) absent_count
-        FROM users u LEFT JOIN shift_reservations r ON r.source_user_id=u.source_user_id
-        LEFT JOIN shifts s ON s.source_shift_id=r.source_shift_id
-        LEFT JOIN attendance_events a ON a.source_user_id=r.source_user_id AND (a.source_shift_id=r.source_shift_id OR a.shift_key=COALESCE(r.shift_key,s.shift_key) OR a.shift_core_key=COALESCE(r.shift_core_key,s.shift_core_key))
-        WHERE 1=1 {date_clause}
-        GROUP BY u.source_user_id,u.name,u.mobile,u.employee_code ORDER BY reserved_count DESC,u.name,u.source_user_id""", args)
+        conditions.append("s.start_at < date(?, '+1 day')"); args.append(date_to)
+    join = "JOIN" if date_from or date_to else "LEFT JOIN"
+    rows = db.rows(f"""WITH facts AS (
+        SELECT r.source_user_id, {BOOKING_KIND_SQL} kind, {ATTENDANCE_OUTCOME_SQL} outcome
+        FROM shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
+        {ATTENDANCE_JOIN_SQL} WHERE {' AND '.join(conditions)} AND {REPORT_BOOKING_SQL}
+    )
+    SELECT u.source_user_id,u.name,u.mobile,u.employee_code,
+        SUM(f.kind IS 'booked') reserved_count, SUM(f.kind IS 'canceled') canceled_count,
+        SUM(f.outcome IS 'present') attended_count, SUM(f.outcome IS 'absent') absent_count
+    FROM users u {join} facts f ON f.source_user_id=u.source_user_id
+    GROUP BY u.source_user_id""", args)
+    for row in rows:
+        booked = row["reserved_count"]
+        row["absence_rate"] = round(100 * row["absent_count"] / booked, 1) if booked else None
+    rows.sort(key=lambda row: (
+        row["absence_rate"] is None,
+        -(row["absence_rate"] or 0),
+        -int(row["reserved_count"] or 0),
+        str(row["name"] or ""),
+        str(row["source_user_id"] or ""),
+    ))
+    return rows
 
 
 def attendance_audit_source(date_from: str, date_to: str) -> tuple[str, list]:
-    conditions, args = [], []
+    conditions, args = ["s.canceled_at IS NULL"], []
     if date_from:
-        conditions.append("date(s.start_at)>=date(?)"); args.append(date_from)
+        conditions.append("s.start_at>=date(?)"); args.append(date_from)
     if date_to:
-        conditions.append("date(s.start_at)<=date(?)"); args.append(date_to)
-    where = " WHERE " + " AND ".join(conditions) if conditions else ""
+        conditions.append("s.start_at<date(?, '+1 day')"); args.append(date_to)
     return f"""FROM shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
         JOIN users u ON u.source_user_id=r.source_user_id
-        LEFT JOIN attendance_events a ON a.source_shift_id=r.source_shift_id AND a.source_user_id=r.source_user_id{where}""", args
+        {ATTENDANCE_JOIN_SQL} WHERE {' AND '.join(conditions)} AND {REPORT_BOOKING_SQL}""", args
 
 
 def attendance_audit_rows(
@@ -200,8 +243,8 @@ def attendance_audit_rows(
         args.extend((limit, offset))
     return db.rows(f"""SELECT date(s.start_at) work_date,s.start_at,s.end_at,s.task_name,
         {SHIFT_PERIOD_SQL} shift_name,{SHIFT_LOCATION_SQL} location,
-        u.name,u.employee_code,u.mobile,r.status reservation_status,a.status attendance_status,
-        json_extract(a.source_payload,'$.attendance_status_raw') attendance_raw
+        u.name,u.employee_code,u.mobile,r.status reservation_status,{ATTENDANCE_OUTCOME_SQL} attendance_status,
+        COALESCE({ATTENDANCE_RAW_SQL},a.status) attendance_raw
         {source} ORDER BY s.start_at DESC,u.name,r.id{paging_sql}""", args)
 
 
@@ -222,7 +265,7 @@ RECORD_PRIORITIES = {
     "/shifts": ("start_at", "task_name", "location_name", "title", "booked_count", "total_capacity", "is_active"),
     "/attendance": ("event_at", "status", "source_user_id", "source_shift_id"),
     "/reservations": ("observed_at", "status", "source_user_id", "source_shift_id"),
-    "/users": ("name", "employee_code", "mobile", "is_active"),
+    "/users": ("name", "employee_code", "mobile", "group_names", "is_active"),
     "/groups": ("name", "is_active", "last_seen_at"),
     "/sync-runs": ("source_key", "status", "started_at", "rows_written", "error_message"),
     "/issues": ("severity", "rule_code", "entity_type", "created_at"),
@@ -230,6 +273,38 @@ RECORD_PRIORITIES = {
     "/history": ("entity_type", "entity_key", "valid_from", "valid_to"),
     "/audit": ("created_at", "action", "actor", "request_path"),
 }
+
+USER_GROUP_FILTER = """
+    WHERE (? = '' OR EXISTS (
+        SELECT 1 FROM user_group_memberships m
+        WHERE m.source_user_id=u.source_user_id AND m.is_current=1 AND m.source_group_id=?
+    ))
+"""
+
+
+def user_records(db: Database, group: str, *, limit: int | None = None, offset: int = 0) -> list[dict]:
+    args = (group, group)
+    paging_sql = ""
+    if limit is not None:
+        paging_sql = " LIMIT ? OFFSET ?"
+        args += (limit, offset)
+    return db.rows(f"""SELECT u.*, (
+        SELECT group_concat(name, '، ') FROM (
+            SELECT g.name FROM user_group_memberships m
+            JOIN user_groups g ON g.source_group_id=m.source_group_id
+            WHERE m.source_user_id=u.source_user_id AND m.is_current=1
+            ORDER BY g.name, g.source_group_id
+        )
+    ) AS group_names FROM users u {USER_GROUP_FILTER} ORDER BY u.name, u.id{paging_sql}""", args)
+
+
+def record_columns(db: Database, path: str, rows: list[dict]) -> dict[str, str]:
+    source = RECORD_VIEWS[path][1]
+    keys = rows[0] if rows else (row["name"] for row in db.rows(f"PRAGMA table_info({source})"))
+    columns = {key: key.replace("_", " ").title() for key in dict.fromkeys((*RECORD_PRIORITIES[path], *keys))}
+    if path == "/users":
+        columns["group_names"] = "Groups"
+    return columns
 
 
 QUERIES = {
@@ -261,8 +336,12 @@ class Handler(BaseHTTPRequestHandler):
         return provided == expected
 
     def send_body(self, body: str | bytes, status: int = 200, content_type: str = "text/html; charset=utf-8") -> None:
-        if content_type.startswith("text/html") and isinstance(body, str) and 'type="date"' in body:
-            body = body.replace("</body>", DATE_PICKER + "</body>", 1)
+        if content_type.startswith("text/html") and isinstance(body, str):
+            if DATA_UPDATE_SLOT in body:
+                badge = data_update_badge(last_data_update(self.db))
+                body = body.replace(DATA_UPDATE_SLOT, badge, 1)
+            if 'type="date"' in body:
+                body = body.replace("</body>", DATE_PICKER + "</body>", 1)
         encoded = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -275,17 +354,78 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, value: Any, status: int = 200) -> None:
         self.send_body(json.dumps(value, ensure_ascii=False, default=str), status, "application/json; charset=utf-8")
 
+    def send_workbook(self, workbook: Workbook, name: str, details: dict) -> None:
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        payload = buffer.getvalue()
+        self.db.audit("export_xlsx", self.client_address[0], self.path, details)
+        self.send_response(200)
+        self.send_header("Content-Type", WORKBOOK_CONTENT_TYPE)
+        self.send_header("Content-Disposition", f"attachment; filename={name}.xlsx")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def serve_hr_report(self, query: dict[str, list[str]], export: bool = False) -> None:
+        view = query.get("view", ["staffing"])[0]
+        if view not in HR_VIEWS:
+            view = "staffing"
+        now = datetime.now(ZoneInfo("Asia/Tehran"))
+        start, end = report_dates(view, now.date())
+        fields = {
+            "date_from": query.get("date_from", [start])[0],
+            "date_to": query.get("date_to", [end])[0],
+            "task": query.get("task", [""])[0].strip(),
+            "location": query.get("location", [""])[0].strip(),
+        }
+        try:
+            fields["date_from"], fields["date_to"] = validate_range(fields["date_from"], fields["date_to"])
+        except ValueError as exc:
+            if export:
+                return self.send_json({"error": str(exc)}, 400)
+            return self.send_body(render_hr_report(view, fields, None, str(exc)), 400)
+        result = hr_report(self.db, view, fields, now)
+        if not export:
+            return self.send_body(render_hr_report(view, fields, result))
+
+        workbook = Workbook()
+        summary = workbook.active
+        summary.title = "Summary"
+        items = [("Report", HR_VIEWS[view]), ("From", fields["date_from"]), ("To", fields["date_to"]),
+                 ("Task", fields["task"] or "All"), ("Location", fields["location"] or "All")]
+        items.extend((label, value) for label, value, _ in result.cards)
+        items.extend(("Metric definition", note) for note in result.notes)
+        write_sheet(summary, {"label": "Metric", "value": "Value"}, [
+            {"label": label, "value": value} for label, value in items
+        ])
+        summary.column_dimensions["B"].width = 82
+        for index, (label, value) in enumerate(items, 2):
+            if label == "Metric definition":
+                summary.cell(index, 2).alignment = Alignment(wrap_text=True, vertical="top")
+                summary.row_dimensions[index].height = 40
+        for section in result.tables:
+            sheet = workbook.create_sheet(section.title[:31])
+            write_sheet(sheet, section.columns, section.rows, section.rates)
+            if section.rows:
+                sheet.auto_filter.ref = sheet.dimensions
+        return self.send_workbook(workbook, f"hr-{view}", {"report": view, **fields})
+
     def do_POST(self) -> None:
         if not self._authorized():
             return self.send_json({"error": "unauthorized"}, 401)
         if self.path == "/plans":
             length = int(self.headers.get("Content-Length", "0"))
             form = parse_qs(self.rfile.read(length).decode("utf-8"))
-            required = ["work_date", "department", "location_code", "shift_code", "plan_value"]
-            if any(not form.get(k, [""])[0] for k in required):
-                return self.send_body("Missing required plan fields", 400)
-            self.db.upsert_plan({k: form[k][0] for k in required})
-            self.db.audit("save_plan", self.client_address[0], self.path, {k: form[k][0] for k in required})
+            fields = {key: values[0] for key, values in form.items()}
+            try:
+                payload = plan_entry(
+                    tuple(fields.get(key) for key in PLAN_DIMENSIONS),
+                    fields.get(PLAN_VALUES[0]), fields.get(PLAN_VALUES[1], fields.get("plan_value")),
+                )
+            except ValueError as exc:
+                return self.send_body(str(exc), 400, "text/plain; charset=utf-8")
+            self.db.upsert_plan(payload)
+            self.db.audit("save_plan", self.client_address[0], self.path, payload)
             self.send_response(303); self.send_header("Location", "/plans"); self.end_headers(); return
 
         parsed = urlparse(self.path)
@@ -294,10 +434,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.start_range_update(query)
         if parsed.path == "/api/sync/open-shiftino":
             try:
-                CdpClient().open_admin_tab()
+                CdpClient().open_admin_tab(activate=True)
             except SourceError as exc:
                 return self.send_json({"message": str(exc)}, 503)
-            return self.send_json({"message": "Shiftino opened in connected Chrome. Sign in there, then check the connection."})
+            return self.send_json({"message": "Shiftino is open in Chrome. Sign in if prompted."})
         if parsed.path == "/api/sync":
             try:
                 payload = self.read_update_fields()
@@ -344,6 +484,8 @@ class Handler(BaseHTTPRequestHandler):
             sources = []
             if fields.get("live", "1") in (True, "true", "1"):
                 sources.extend(("shifts", "shift_reservations"))
+                if workbook is None:
+                    sources.append(ATTENDANCE_WORKBOOK)
             if fields.get("groups") in (True, "true", "1"):
                 sources.append("user_groups")
             return self.start_update(date_from, date_to, tuple(sources), workbook)
@@ -351,14 +493,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": str(exc)}, 400)
 
     def start_source_update(self, source: object, fields: dict) -> None:
-        if not isinstance(source, str) or (source != "all" and source not in SOURCES):
+        if not isinstance(source, str) or (source not in ("all", ATTENDANCE_WORKBOOK) and source not in SOURCES):
             return self.send_json({"error": "Unsupported source."}, 400)
         start, end = default_range()
         try:
             date_from, date_to = validate_range(fields.get("date_from", start), fields.get("date_to", end))
         except ValueError as exc:
             return self.send_json({"error": str(exc)}, 400)
-        return self.start_update(date_from, date_to, tuple(SOURCES) if source == "all" else (source,))
+        return self.start_update(date_from, date_to, LIVE_SOURCES if source == "all" else (source,))
 
     def start_update(self, date_from: str, date_to: str, sources: tuple[str, ...], workbook=None) -> None:
         try:
@@ -382,17 +524,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             self.db.audit("view_dashboard", self.client_address[0], self.path, {})
             return self.send_body(overview(dashboard(self.db)))
+        if path in {HR_PATH, HR_EXPORT}:
+            return self.serve_hr_report(query, export=path == HR_EXPORT)
         if path == "/performance":
             date_from = query.get("date_from", [""])[0]
             date_to = query.get("date_to", [""])[0]
             rows = people_performance_rows(self.db, date_from, date_to)
-            for row in rows:
-                decided = int(row.get("attended_count") or 0) + int(row.get("absent_count") or 0)
-                row["absence_rate"] = round(100 * int(row.get("absent_count") or 0) / decided, 1) if decided else None
             fields = {"date_from": date_from, "date_to": date_to}
             columns = {"name": "Person", "employee_code": "Employee code", "reserved_count": "Booked",
                        "canceled_count": "Canceled", "attended_count": "Present", "absent_count": "Absent",
-                       "absence_rate": "Absence rate"}
+                       "absence_rate": "Absent rate of booked"}
             cards = (
                 ("People", len(rows), ""),
                 ("Booked", sum(row["reserved_count"] for row in rows), ""),
@@ -403,14 +544,14 @@ class Handler(BaseHTTPRequestHandler):
                 path, "People performance", "Review bookings, attendance and absences by person.",
                 rows, columns, fields, requested_page, label="People", unit="people",
                 rates=("absence_rate",), cards=cards, export="/api/export/performance.xlsx",
+                note="A pending record counts as absent when its source was captured after shift end.",
             ))
         if path == "/attendance-audit":
             date_from = query.get("date_from", [""])[0]; date_to = query.get("date_to", [""])[0]
             source, params = attendance_audit_source(date_from, date_to)
-            summary = self.db.rows(f"""SELECT COUNT(*) total,
-                SUM(a.status IN ('present_full','present_partial','in_progress','partial','full')) present,
-                SUM(a.status='absent') absent, SUM(a.status='pending') pending,
-                SUM(lower(r.status) IN ('canceled','cancelled')) canceled {source}""", params)[0]
+            summary = self.db.rows(f"""SELECT COUNT(*) total, SUM(outcome IS 'present') present,
+                SUM(outcome IS 'absent') absent, SUM(kind IS 'canceled') canceled
+                FROM (SELECT {ATTENDANCE_OUTCOME_SQL} outcome, {BOOKING_KIND_SQL} kind {source})""", params)[0]
             number = page_number(requested_page, summary["total"])
             rows = attendance_audit_rows(self.db, date_from, date_to, limit=PAGE_SIZE, offset=(number - 1) * PAGE_SIZE)
             fields = {"date_from": date_from, "date_to": date_to}
@@ -418,7 +559,7 @@ class Handler(BaseHTTPRequestHandler):
                        "task_name": "Task", "location": "Location", "shift_name": "Shift period",
                        "reservation_status": "Reservation", "attendance_raw": "Shiftino status", "attendance_status": "Counted as"}
             cards = (("Present", summary["present"] or 0, "good"), ("Absent", summary["absent"] or 0, "warn"),
-                     ("Pending", summary["pending"] or 0, ""), ("Canceled reservations", summary["canceled"] or 0, ""))
+                     ("Canceled reservations", summary["canceled"] or 0, ""))
             return self.send_body(report(
                 path, "Attendance audit", "Review the source and reporting status for each person and shift.",
                 rows, columns, fields, requested_page, label="Attendance records", unit="records", cards=cards,
@@ -434,7 +575,7 @@ class Handler(BaseHTTPRequestHandler):
                 rates=SHIFT_PERFORMANCE_RATE_COLUMNS,
                 extra_fields=(("task", "Task", "e.g. Dispatch"), ("location", "Location", "e.g. Mehrabad")),
                 export="/api/export/shift-performance.xlsx",
-                note="Day starts 06:00–08:59 · Night starts 15:00–20:59 · Attendance rate vs plan = Present ÷ Plan",
+                note="A pending record counts as absent when its source was captured after shift end. Absence rate is unavailable if absences exceed the source booking count.",
             ))
         if path == "/plans":
             entries = self.db.rows("SELECT * FROM plans ORDER BY work_date DESC,department,location_code,shift_code")
@@ -443,14 +584,28 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_body(sync_page(*default_range()))
         if path in RECORD_VIEWS:
             title, source, sort = RECORD_VIEWS[path]
-            total = self.db.scalar(f"SELECT COUNT(*) FROM {source}")
+            fields = {}
+            controls = ""
+            if path == "/users":
+                group = query.get("group", [""])[0]
+                fields = {"group": group}
+                total = self.db.scalar(f"SELECT COUNT(*) FROM users u {USER_GROUP_FILTER}", (group, group))
+                groups = self.db.rows("SELECT source_group_id, name FROM user_groups ORDER BY name, source_group_id")
+                controls = user_group_filter(groups, group)
+            else:
+                total = self.db.scalar(f"SELECT COUNT(*) FROM {source}")
             number = page_number(requested_page, total)
-            entries = self.db.rows(f"SELECT * FROM {source} ORDER BY {sort} LIMIT ? OFFSET ?",
-                                   (PAGE_SIZE, (number - 1) * PAGE_SIZE))
-            keys = tuple(dict.fromkeys((*RECORD_PRIORITIES[path], *entries[0]))) if entries else RECORD_PRIORITIES[path]
-            columns = {key: key.replace("_", " ").title() for key in keys}
-            content = render_table(title, entries, columns, footer=paging(path, {}, number, total, "records"), show_heading=False)
-            return self.send_body(layout(path, title, "", content))
+            if path == "/users":
+                entries = user_records(self.db, group, limit=PAGE_SIZE, offset=(number - 1) * PAGE_SIZE)
+            else:
+                entries = self.db.rows(f"SELECT * FROM {source} ORDER BY {sort} LIMIT ? OFFSET ?",
+                                       (PAGE_SIZE, (number - 1) * PAGE_SIZE))
+            content = controls + render_table(
+                title, entries, record_columns(self.db, path, entries),
+                footer=paging(path, fields, number, total, "records"), show_heading=False,
+            )
+            download = link(with_query(f"/api/export{path}.xlsx", fields), "Download Excel")
+            return self.send_body(layout(path, title, "", content, actions=download))
         if path == "/api/sync":
             fields = {key: values[0] for key, values in query.items()}
             return self.start_source_update(fields.get("source", "all"), fields)
@@ -459,13 +614,16 @@ class Handler(BaseHTTPRequestHandler):
                 CdpClient().admin_tab()
             except SourceError as exc:
                 return self.send_json({"ready": False, "message": str(exc)})
-            return self.send_json({"ready": True, "message": "Shiftino admin tab found in connected Chrome."})
+            return self.send_json({"ready": True, "message": "Shiftino is open in Chrome for live updates."})
         if path == "/api/sync/status":
             run_id = query.get("id", [""])[0]
             if run_id and not run_id.isdecimal():
                 return self.send_json({"error": "Invalid update ID."}, 400)
             run = PanelSync(self.db).status(int(run_id) if run_id else None)
-            return self.send_json({"run": run}, 404 if run_id and run is None else 200)
+            result = {"run": run}
+            if run and run["finished_at"]:
+                result["last_data_update"] = last_data_update(self.db)
+            return self.send_json(result, 404 if run_id and run is None else 200)
         if path == "/api/health":
             return self.send_json({"ok": True, "metrics": dashboard(self.db)["metrics"], "latest_runs": dashboard(self.db)["runs"][:4]})
         if path == "/api/shifts":
@@ -506,54 +664,72 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_body("\ufeff" + output.getvalue(), content_type="text/csv; charset=utf-8")
         if path.startswith("/api/export/") and path.endswith(".xlsx"):
             name = path.rsplit("/", 1)[-1][:-5]
-            table = {"shifts": "shifts", "attendance": "attendance_events", "reservations": "shift_reservations", "users": "users", "plans": "plans"}.get(name)
-            if name == "performance":
+            record_path = "/" + name
+            if record_path in RECORD_VIEWS:
+                return self.export_records(record_path, query)
+            if name == "plans":
+                rows = self.db.rows("SELECT * FROM plans ORDER BY work_date DESC,department,location_code,shift_code")
+            elif name == "performance":
                 date_from = query.get("date_from", [""])[0]
                 date_to = query.get("date_to", [""])[0]
                 rows = people_performance_rows(self.db, date_from, date_to)
-                table = None
-            if name == "daily-summary":
-                rows = self.db.rows(f"SELECT date(s.start_at) work_date,s.task_name,{SHIFT_LOCATION_SQL} location,{SHIFT_PERIOD_SQL} shift_name,SUM(s.booked_count) reserved,SUM((SELECT COUNT(DISTINCT a.source_user_id) FROM attendance_events a WHERE (a.source_shift_id=s.source_shift_id OR a.shift_key=s.shift_key OR a.shift_core_key=s.shift_core_key) AND a.status IN ('present_full','present_partial','in_progress','partial','full','حضور جزئی','درحال حضور','در حال حضور','حضور کامل'))) attendance_count,SUM(CASE WHEN s.is_active=1 THEN s.total_capacity-s.booked_count ELSE 0 END) open FROM shifts s WHERE s.canceled_at IS NULL GROUP BY date(s.start_at),s.task_name,location,shift_name ORDER BY work_date DESC")
-                table = None
-            if name == "shift-performance":
+            elif name == "daily-summary":
+                rows = [{
+                    "work_date": row["work_date"], "task_name": row["task_name"], "location": row["location"],
+                    "shift_name": row["shift_name"], "reserved": row["booked_count"],
+                    "attendance_count": row["present_count"], "open": row["open_capacity"],
+                } for row in shift_performance_rows(self.db) if row["shift_count"]]
+            elif name == "shift-performance":
                 filters = {key: query[key][0] for key in ("date_from", "date_to", "task", "location") if key in query}
                 rows = shift_performance_rows(self.db, **filters)
-            if not table:
-                if name not in {"performance", "daily-summary", "shift-performance"}:
-                    return self.send_json({"error": "unsupported_export"}, 404)
-            if table:
-                rows = self.db.rows(f"SELECT * FROM {table} ORDER BY 1")
-            workbook = Workbook(); sheet = workbook.active; sheet.title = name[:31]
+            else:
+                return self.send_json({"error": "unsupported_export"}, 404)
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.title = name[:31]
             if name == "shift-performance":
-                headers = list(SHIFT_PERFORMANCE_COLUMNS)
-                sheet.append(list(SHIFT_PERFORMANCE_COLUMNS.values()))
+                columns = SHIFT_PERFORMANCE_COLUMNS
+                rates = SHIFT_PERFORMANCE_RATE_COLUMNS
+            elif name == "plans":
+                columns, rates = PLAN_COLUMNS, ()
             else:
                 headers = list(rows[0].keys()) if rows else ["empty"]
-                sheet.append(headers)
-            rate_columns = [
-                col for col, key in enumerate(headers, 1) if key in SHIFT_PERFORMANCE_RATE_COLUMNS
-            ] if name == "shift-performance" else []
-            for cell in sheet[1]:
-                cell.font = Font(bold=True, color="FFFFFF")
-                cell.fill = PatternFill("solid", fgColor="B300AD")
-            for row in rows:
-                sheet.append([row.get(header) for header in headers])
-                for col in rate_columns:
-                    rate_cell = sheet.cell(row=sheet.max_row, column=col)
-                    if rate_cell.value is not None:
-                        rate_cell.value /= 100
-                        rate_cell.number_format = "0.0%"
-            sheet.freeze_panes = "A2"
-            for column in sheet.columns:
-                width = min(45, max(12, max(len(str(cell.value or "")) for cell in column) + 2))
-                sheet.column_dimensions[column[0].column_letter].width = width
-            buffer = io.BytesIO(); workbook.save(buffer)
-            self.db.audit("export_xlsx", self.client_address[0], self.path, {"table": table or name, "rows": len(rows)})
-            self.send_response(200); self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"); self.send_header("Content-Disposition", f"attachment; filename={name}.xlsx"); self.send_header("Content-Length", str(len(buffer.getvalue()))); self.end_headers(); self.wfile.write(buffer.getvalue()); return
+                columns = dict(zip(headers, headers))
+                rates = ("absence_rate",) if name == "performance" else ()
+            write_sheet(sheet, columns, rows, rates)
+            return self.send_workbook(workbook, name, {"table": name, "rows": len(rows)})
         return self.send_json({"error": "not_found"}, 404)
 
+    def export_records(self, path: str, query: dict[str, list[str]]) -> None:
+        title, source, sort = RECORD_VIEWS[path]
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = title
+        if path == "/users":
+            group = query.get("group", [""])[0]
+            # Both sheets reflect the same snapshot of users and memberships.
+            with self.db.transaction():
+                rows = user_records(self.db, group)
+                memberships = self.db.rows(f"""SELECT u.name, u.employee_code, u.source_user_id,
+                    g.name AS group_name, m.source_group_id, m.is_current, m.assigned_at, m.removed_at, m.observed_at
+                    FROM users u JOIN user_group_memberships m ON m.source_user_id=u.source_user_id
+                    LEFT JOIN user_groups g ON g.source_group_id=m.source_group_id
+                    {USER_GROUP_FILTER} ORDER BY u.name, u.id, m.is_current DESC, g.name, m.id""",
+                    (group, group))
+            write_sheet(workbook.create_sheet("Group memberships"), {
+                "name": "Name", "employee_code": "Employee code", "source_user_id": "Source user ID",
+                "group_name": "Group", "source_group_id": "Source group ID", "is_current": "Current",
+                "assigned_at": "Assigned at", "removed_at": "Removed at", "observed_at": "Observed at",
+            }, memberships)
+            workbook["Group memberships"].auto_filter.ref = workbook["Group memberships"].dimensions
+        else:
+            rows = self.db.rows(f"SELECT * FROM {source} ORDER BY {sort}")
+        write_sheet(sheet, record_columns(self.db, path, rows), rows)
+        sheet.auto_filter.ref = sheet.dimensions
+        return self.send_workbook(workbook, path[1:], {"table": source, "rows": len(rows), "query": query})
 
-def serve(db: Database, host: str = "127.0.0.1", port: int = 8787) -> None:
+
+def serve(db: Database, host: str = "127.0.0.1", port: int = 8790) -> None:
     Handler.db = db
     with ThreadingHTTPServer((host, port), Handler) as server:
         recover_interrupted_runs(db)
@@ -562,9 +738,8 @@ def serve(db: Database, host: str = "127.0.0.1", port: int = 8787) -> None:
             while True:
                 time.sleep(86400)
                 try:
-                    CdpClient().admin_tab()
                     PanelSync(db).start(*default_range(), LIVE_SOURCES)
-                except (SourceError, UpdateInProgress):
+                except UpdateInProgress:
                     continue
 
         threading.Thread(target=daily_sync, daemon=True).start()

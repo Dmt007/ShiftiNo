@@ -1,16 +1,69 @@
 ﻿from __future__ import annotations
 
+import base64
 import json
 import random
+import threading
 import time
 import urllib.request
-from urllib.error import URLError
 from urllib.parse import urlsplit
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
 import websocket
+
+from .chrome import chrome_executable, launch_chrome, profile_directory
+
+
+_CHROME_START_LOCK = threading.Lock()
+_LOCAL_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+BROWSER_SESSION_ERRORS = {"CHROME_NOT_FOUND", "CHROME_START_FAILED", "LOGIN_TIMEOUT"}
+_FETCH_INERTIA = """
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const fetchProps = async path => {
+    const url = new URL(path, base);
+    if (location.origin !== base) throw Error('SHIFTINO_LOGIN_REQUIRED');
+    for (let attempt = 0; ; attempt++) {
+        let retryAfter = 0;
+        try {
+            const response = await fetch(url, {
+                credentials: 'same-origin', cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(30000),
+                headers: {'X-Requested-With': 'XMLHttpRequest'}
+            });
+            if (response.type === 'opaqueredirect' || response.status === 401) {
+                throw Error('SHIFTINO_LOGIN_REQUIRED');
+            }
+            if (response.status === 429 || response.status >= 500) {
+                const header = response.headers.get('Retry-After');
+                if (header) retryAfter = /^\\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+                if (retryAfter > 60000) throw Error('SHIFTINO_REQUEST_REJECTED HTTP ' + response.status + '. Try again later.');
+                throw Error('HTTP ' + response.status + ' ' + url.pathname);
+            }
+            if (!response.ok) throw Error('SHIFTINO_REQUEST_REJECTED HTTP ' + response.status + ' ' + url.pathname);
+            const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+            const page = doc.querySelector('#app')?.getAttribute('data-page');
+            if (!page) throw Error('Missing Shiftino page data for ' + url.pathname);
+            const payload = JSON.parse(page);
+            if (!payload.props || typeof payload.props !== 'object') throw Error('Invalid Shiftino page data');
+            return {props: payload.props, url: url.toString()};
+        } catch (error) {
+            if (attempt === 4 || /SHIFTINO_LOGIN_REQUIRED|SHIFTINO_REQUEST_REJECTED/.test(error.message)) throw error;
+            await sleep(Math.max(retryAfter || 0, 2000 * 2 ** attempt + Math.random() * 500));
+        }
+    }
+};
+const readPage = (value, page, label) => {
+    const rows = Array.isArray(value) ? value : value?.data;
+    const last = Number(value?.last_page ?? 1);
+    if (!Array.isArray(rows) || !Number.isInteger(last) || last < page || last > 500
+        || (value?.current_page != null && Number(value.current_page) !== page)
+        || (value?.next_page_url && page >= last)) {
+        throw Error('Incomplete pagination for ' + label);
+    }
+    return {rows, last};
+};
+"""
 
 
 class SourceError(RuntimeError):
@@ -39,7 +92,11 @@ def retry_call(operation: Callable[[], Any], policy: RetryPolicy | None = None) 
         try:
             return operation(), retries
         except Exception as exc:
-            if retries >= policy.attempts - 1 or (isinstance(exc, SourceError) and exc.code == "NO_LOGGED_IN_TAB"):
+            if isinstance(exc, SourceError):
+                exc.retry_count = max(exc.retry_count, retries)
+                if exc.code in BROWSER_SESSION_ERRORS or exc.code == "REQUEST_REJECTED":
+                    raise
+            if retries >= policy.attempts - 1:
                 raise
             retries += 1
             time.sleep(policy.delay(retries))
@@ -79,73 +136,256 @@ class FixtureClient:
 
 
 class CdpClient:
-    """Fetches authenticated Shiftino pages through the existing Chrome CDP tab."""
+    """Fetch authenticated Shiftino pages in a dedicated Chrome profile."""
 
     def __init__(
         self,
-        cdp_url: str = "http://127.0.0.1:55946/json/list",
+        cdp_url: str | None = None,
         origin: str = "https://shiftino.snappshop.ir",
         retry_policy: RetryPolicy | None = None,
+        *,
+        profile: Path | None = None,
+        on_progress: Callable[[str | None], None] | None = None,
     ):
         self.cdp_url = cdp_url
         self.origin = origin.rstrip("/")
         self.retry_policy = retry_policy or RetryPolicy()
+        self.profile = (profile or profile_directory()).resolve()
+        self.on_progress = on_progress
+        self._target_id: str | None = None
+
+    @staticmethod
+    def _cdp_json(url: str, method: str = "GET", timeout: float = 2) -> Any:
+        with _LOCAL_HTTP.open(urllib.request.Request(url, method=method), timeout=timeout) as response:
+            return json.load(response)
+
+    def _endpoint(self) -> str:
+        if self.cdp_url:
+            return self.cdp_url.rsplit("/", 1)[0]
+        try:
+            port, browser_path, *_ = (self.profile / "DevToolsActivePort").read_text(encoding="utf-8").splitlines()
+            endpoint = f"http://127.0.0.1:{int(port)}/json"
+            version = self._cdp_json(endpoint + "/version", timeout=0.75)
+            if browser_path.startswith("/devtools/browser/") and urlsplit(version["webSocketDebuggerUrl"]).path == browser_path:
+                return endpoint
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        raise SourceError("Chrome will open automatically when a live update starts.", "CDP_CONNECT_FAILED")
+
+    def _tabs(self, endpoint: str | None = None) -> list[dict[str, Any]]:
+        try:
+            tabs = self._cdp_json(self.cdp_url or (endpoint or self._endpoint()) + "/list")
+            if isinstance(tabs, list):
+                return [tab for tab in tabs if isinstance(tab, dict) and tab.get("type") == "page"]
+        except (OSError, ValueError) as exc:
+            raise SourceError("The Chrome connection was interrupted.", "CDP_CONNECT_FAILED") from exc
+        raise SourceError("Chrome returned an invalid tab list.", "CDP_CONNECT_FAILED")
+
+    def _is_admin(self, tab: dict[str, Any]) -> bool:
+        url, origin = urlsplit(tab.get("url", "")), urlsplit(self.origin)
+        return (
+            (url.scheme, url.netloc) == (origin.scheme, origin.netloc)
+            and (url.path == "/admin" or url.path.startswith("/admin/"))
+            and not {"login", "signin", "sign-in"}.intersection(url.path.lower().split("/"))
+            and bool(tab.get("webSocketDebuggerUrl"))
+        )
 
     def admin_tab(self) -> dict[str, Any]:
-        try:
-            with urllib.request.urlopen(self.cdp_url, timeout=5) as response:
-                tabs = json.load(response)
-        except (URLError, OSError, ValueError) as exc:
-            raise SourceError("Chrome is not connected on port 55946.", "CDP_CONNECT_FAILED") from exc
+        tabs = self._tabs()
+        if self._target_id:
+            target = next((tab for tab in tabs if tab.get("id") == self._target_id), None)
+            if target is not None:
+                tabs = [target]
+            else:
+                self._target_id = None
         for tab in tabs:
-            url = urlsplit(tab.get("url", ""))
-            if url.netloc == urlsplit(self.origin).netloc and (url.path == "/admin" or url.path.startswith("/admin/")) and tab.get("webSocketDebuggerUrl"):
+            if self._is_admin(tab):
                 return tab
-        raise SourceError("Open Shiftino in the connected Chrome and sign in.", "NO_LOGGED_IN_TAB")
+        raise SourceError("Sign in to Shiftino in the Chrome window.", "NO_LOGGED_IN_TAB")
 
-    def open_admin_tab(self) -> None:
-        endpoint = self.cdp_url.rsplit("/", 1)[0] + "/new?" + self.origin + "/admin/shifts"
+    def _start_browser(self) -> str:
+        executable = chrome_executable()
+        if not executable:
+            raise SourceError("Install Google Chrome to update live Shiftino data.", "CHROME_NOT_FOUND")
         try:
-            with urllib.request.urlopen(urllib.request.Request(endpoint, method="PUT"), timeout=5):
+            launch_chrome(executable, self.profile, self.origin + "/admin/shifts")
+        except OSError as exc:
+            raise SourceError(f"Could not start Chrome: {exc}", "CHROME_START_FAILED") from exc
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            try:
+                return self._endpoint()
+            except SourceError:
+                time.sleep(0.3)
+        raise SourceError("Chrome did not connect. Close the Shiftino Chrome window and try again.", "CHROME_START_FAILED")
+
+    def open_admin_tab(self, *, reopen: bool = False, activate: bool = False) -> None:
+        with _CHROME_START_LOCK:
+            try:
+                endpoint = self._endpoint()
+            except SourceError:
+                self._target_id = None
+                self._start_browser()
+                return
+
+            tabs = self._tabs(endpoint)
+            if not reopen:
+                for tab in tabs:
+                    url = urlsplit(tab.get("url", ""))
+                    if tab.get("id") == self._target_id or self._is_admin(tab) or (
+                        f"{url.scheme}://{url.netloc}" == self.origin
+                        and {"login", "signin", "sign-in"}.intersection(url.path.lower().split("/"))
+                    ):
+                        self._target_id = tab.get("id")
+                        if activate and self._target_id:
+                            try:
+                                with _LOCAL_HTTP.open(endpoint + "/activate/" + self._target_id, timeout=2):
+                                    pass
+                            except OSError as exc:
+                                raise SourceError("Could not switch to the Shiftino tab in Chrome.", "CDP_CONNECT_FAILED") from exc
+                        return
+            try:
+                tab = self._cdp_json(endpoint + "/new?" + self.origin + "/admin/shifts", method="PUT")
+                self._target_id = tab["id"]
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                raise SourceError("Could not open Shiftino in Chrome. Try the update again.", "CDP_CONNECT_FAILED") from exc
+
+    def wait_for_session(self, *, reopen: bool = False, timeout: float = 300) -> dict[str, Any]:
+        if not reopen:
+            try:
+                return self.admin_tab()
+            except SourceError:
                 pass
-        except (URLError, OSError) as exc:
-            raise SourceError("Could not open Shiftino in connected Chrome on port 55946.", "CDP_CONNECT_FAILED") from exc
-
-    def _eval_once(self, expression: str) -> Any:
+        if self.on_progress:
+            self.on_progress("Opening Shiftino in Chrome…")
         try:
-            tab = self.admin_tab()
-            ws = websocket.create_connection(tab["webSocketDebuggerUrl"], timeout=5, suppress_origin=True)
-            ws.settimeout(900)
-        except SourceError:
-            raise
-        except Exception as exc:
+            retry_call(lambda: self.open_admin_tab(reopen=reopen), self.retry_policy)
+            if self.on_progress:
+                self.on_progress("Waiting for Shiftino in Chrome. If prompted, sign in to continue this update.")
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                try:
+                    tab = self.admin_tab()
+                    ready = self._evaluate(tab, "document.readyState === 'complete' && Boolean(document.querySelector('#app'))", timeout=5)
+                    if ready:
+                        return tab
+                except SourceError as exc:
+                    if exc.code == "CDP_CONNECT_FAILED":
+                        self.open_admin_tab()
+                time.sleep(1.5)
+            raise SourceError("Timed out waiting for Shiftino. Sign in in Chrome and start the update again.", "LOGIN_TIMEOUT")
+        finally:
+            if self.on_progress:
+                self.on_progress(None)
+
+    def _evaluate(self, tab: dict[str, Any], expression: str, timeout: float) -> Any:
+        try:
+            ws = websocket.create_connection(tab["webSocketDebuggerUrl"], timeout=5, suppress_origin=True,
+                                             http_no_proxy=["127.0.0.1", "localhost", "::1"])
+        except (OSError, websocket.WebSocketException) as exc:
             raise SourceError(str(exc), "CDP_CONNECT_FAILED") from exc
         try:
+            ws.settimeout(timeout)
             ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": expression, "returnByValue": True, "awaitPromise": True}}))
+            deadline = time.monotonic() + timeout
             while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise SourceError("Chrome timed out while reading Shiftino.", "CDP_TIMEOUT")
+                ws.settimeout(remaining)
                 message = json.loads(ws.recv())
                 if message.get("id") != 1:
                     continue
+                if "error" in message:
+                    raise SourceError(message["error"].get("message", "Chrome rejected the request."), "CDP_EVALUATION_FAILED")
                 result = message.get("result", {})
                 if "exceptionDetails" in result:
                     details = result["exceptionDetails"]
                     description = details.get("exception", {}).get("description", details.get("text", "Shiftino returned an error."))
                     if "SHIFTINO_LOGIN_REQUIRED" in description:
-                        raise SourceError("Sign in to Shiftino in the connected Chrome and retry.", "NO_LOGGED_IN_TAB")
+                        raise SourceError("Sign in again to continue the Shiftino update.", "LOGIN_REQUIRED")
+                    if "SHIFTINO_REQUEST_REJECTED" in description:
+                        raise SourceError(description.splitlines()[0].split("SHIFTINO_REQUEST_REJECTED ", 1)[-1], "REQUEST_REJECTED")
                     raise SourceError(description.splitlines()[0], "CDP_EVALUATION_FAILED")
                 value = result.get("result", {}).get("value")
                 if value is None:
                     raise SourceError("CDP returned no value", "CDP_EMPTY_RESPONSE")
-                return json.loads(value) if isinstance(value, str) else value
+                return value
         except SourceError:
             raise
-        except Exception as exc:
-            raise SourceError(str(exc), "CDP_EVALUATION_FAILED") from exc
+        except (TimeoutError, websocket.WebSocketTimeoutException) as exc:
+            raise SourceError("Chrome timed out while reading Shiftino.", "CDP_TIMEOUT") from exc
+        except (OSError, websocket.WebSocketException) as exc:
+            raise SourceError("The Chrome connection was interrupted.", "CDP_CONNECT_FAILED") from exc
+        except (TypeError, ValueError) as exc:
+            raise SourceError("Chrome returned an invalid response.", "CDP_EVALUATION_FAILED") from exc
         finally:
-            ws.close()
+            ws.close(timeout=0)
 
     def _eval(self, expression: str) -> tuple[Any, int]:
-        return retry_call(lambda: self._eval_once(expression), self.retry_policy)
+        def evaluate() -> list[dict[str, Any]]:
+            tab = self.wait_for_session()
+            try:
+                value = self._evaluate(tab, expression, timeout=900)
+            except SourceError as exc:
+                if exc.code != "LOGIN_REQUIRED":
+                    raise
+                tab = self.wait_for_session(reopen=True)
+                value = self._evaluate(tab, expression, timeout=900)
+            try:
+                pages = json.loads(value)
+                if isinstance(pages, list) and all(isinstance(page, dict) for page in pages):
+                    return pages
+            except (TypeError, ValueError):
+                pass
+            raise SourceError("Shiftino returned an invalid set of pages.", "INCOMPLETE_SOURCE")
+
+        return retry_call(evaluate, self.retry_policy)
+
+    def shift_export(self, max_bytes: int) -> bytes:
+        expression = f"""(async () => {{
+            const base = {json.dumps(self.origin)};
+            if (location.origin !== base) throw Error('SHIFTINO_LOGIN_REQUIRED');
+            const response = await fetch(base + '/admin/shifts/export', {{
+                credentials: 'same-origin', cache: 'no-store', redirect: 'manual',
+                signal: AbortSignal.timeout(90000)
+            }});
+            if (response.type === 'opaqueredirect' || response.status === 401)
+                throw Error('SHIFTINO_LOGIN_REQUIRED');
+            if (response.status === 429 || response.status >= 500)
+                throw Error('Shiftino export HTTP ' + response.status);
+            if (!response.ok)
+                throw Error('SHIFTINO_REQUEST_REJECTED Shiftino export HTTP ' + response.status);
+            const workbook = await response.blob();
+            if (!workbook.size || workbook.size > {max_bytes})
+                throw Error('SHIFTINO_REQUEST_REJECTED Shiftino returned an empty or oversized workbook.');
+            return await new Promise((resolve, reject) => {{
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result.split(',')[1]);
+                reader.onerror = reject;
+                reader.readAsDataURL(workbook);
+            }});
+        }})()"""
+
+        def download() -> bytes:
+            tab = self.wait_for_session()
+            try:
+                encoded = self._evaluate(tab, expression, timeout=105)
+            except SourceError as exc:
+                if exc.code != "LOGIN_REQUIRED":
+                    raise
+                tab = self.wait_for_session(reopen=True)
+                encoded = self._evaluate(tab, expression, timeout=105)
+            try:
+                workbook = base64.b64decode(encoded, validate=True)
+            except (TypeError, ValueError) as exc:
+                raise SourceError("Shiftino did not return a readable workbook.", "WORKBOOK_DOWNLOAD_FAILED") from exc
+            if len(workbook) > max_bytes or not workbook.startswith(b"PK"):
+                raise SourceError("Shiftino did not return a valid Excel workbook.", "WORKBOOK_DOWNLOAD_FAILED")
+            return workbook
+
+        workbook, _ = retry_call(download, self.retry_policy)
+        return workbook
 
     def pages(self, source_key: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         params = dict(params or {})
@@ -165,15 +405,21 @@ class CdpClient:
     def _reservation_pages(self, params: dict[str, Any]) -> list[dict[str, Any]]:
         shift_ids = params.get("shift_ids") or []
         pages = []
-        batch_size = 50
-        for offset in range(0, len(shift_ids), batch_size):
-            ids = shift_ids[offset:offset + batch_size]
-            batch, retries = self._eval(self._reservations_expression({**params, "shift_ids": ids}))
-            if len(batch) != len(ids):
-                raise SourceError("Shiftino returned incomplete reservation pages.", "INCOMPLETE_SOURCE", retries)
-            for page in batch:
-                page.update(page=len(pages) + 1, last_page=len(shift_ids), retry_count=retries)
-                pages.append(page)
+        batch_size = 20
+        try:
+            for offset in range(0, len(shift_ids), batch_size):
+                if self.on_progress:
+                    self.on_progress(f"Read reservations for {offset} of {len(shift_ids)} shifts…")
+                ids = shift_ids[offset:offset + batch_size]
+                batch, retries = self._eval(self._reservations_expression({**params, "shift_ids": ids}))
+                if len(batch) != len(ids):
+                    raise SourceError("Shiftino returned incomplete reservation pages.", "INCOMPLETE_SOURCE", retries)
+                for page in batch:
+                    page.update(page=len(pages) + 1, last_page=len(shift_ids), retry_count=retries)
+                    pages.append(page)
+        finally:
+            if self.on_progress and shift_ids:
+                self.on_progress(None)
         return pages
 
     def _paged_expression(self, source_key: str, params: dict[str, Any]) -> str:
@@ -181,38 +427,96 @@ class CdpClient:
         preferred = "shifts" if source_key == "shifts" else "bookings"
         return f'''(async()=>{{
           const base={json.dumps(self.origin)}, params={json.dumps(params, ensure_ascii=False)}, out=[];
-          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-          const fetchText=async u=>{{let last;for(let attempt=0;attempt<6;attempt++){{try{{const r=await fetch(u,{{credentials:'same-origin',signal:AbortSignal.timeout(30000),headers:{{'X-Requested-With':'XMLHttpRequest'}}}});if(r.redirected && !new URL(r.url).pathname.startsWith('/admin/')) throw Error('SHIFTINO_LOGIN_REQUIRED');if(r.status===401||r.status===403) throw Error('SHIFTINO_LOGIN_REQUIRED');if(r.status===429||r.status>=500){{last=Error('HTTP '+r.status);await sleep(Math.min(90000,2500*2**attempt+Math.random()*1000));continue}}if(!r.ok)throw Error('HTTP '+r.status+' '+u);return await r.text()}}catch(e){{last=e;if(String(e).includes('SHIFTINO_LOGIN_REQUIRED')||attempt===3)throw e;await sleep(Math.min(90000,2500*2**attempt+Math.random()*1000))}}}}throw last}};
-          const root=(p,key)=>{{const data=p[key];if(data&&Array.isArray(data.data))return data;throw Error('Missing paginated '+key+' data');}};
-          let nextUrl=null, previousNext=null; const seenNext=new Set(); const seenRequests=new Set(); for(let page=1,last=1;page<=last || nextUrl;page++){{
-            await sleep(1800);const u=new URL({json.dumps(path)},base);
-            if(nextUrl) u.search=new URL(nextUrl,base).search;
-            for(const [k,v] of Object.entries(params)) if(v!==null&&v!==undefined){{if(Array.isArray(v))u.searchParams.set(k,v.join(','));else u.searchParams.set(k,String(v))}}
-            u.searchParams.set('page',String(page)); if(seenRequests.has(u.toString()) || page>500) break; seenRequests.add(u.toString()); const text=await fetchText(u);const doc=new DOMParser().parseFromString(text,'text/html');
-            const node=doc.querySelector('#app');if(!node)throw Error('Missing #app in '+u);const props=JSON.parse(node.getAttribute('data-page')).props;const rootData=root(props,{json.dumps(preferred)});last=Number(rootData.last_page||1);if(rootData.current_page && Number(rootData.current_page)!==page) throw Error('Shiftino returned an unexpected page');
-            nextUrl=rootData.next_page_url||null; if(nextUrl && (seenNext.has(nextUrl) || nextUrl===previousNext)) nextUrl=null; if(nextUrl) {{ seenNext.add(nextUrl); previousNext=nextUrl; }}
-            out.push({{page,last_page:last,data:rootData.data||[],props,raw_payload:props,request_url:u.toString(),request_params:params,source_complete:page>=last&&!nextUrl,payload_type:'inertia'}});
+          {_FETCH_INERTIA}
+          let last=1, nextUrl=null;
+          for(let page=1;page<=last;page++){{
+            if(page>1) await sleep(1800);
+            const request=new URL({json.dumps(path)},base);
+            if(nextUrl) request.search=new URL(nextUrl,base).search;
+            for(const [key,value] of Object.entries(params)) {{
+              if(value!=null) request.searchParams.set(key,Array.isArray(value) ? value.join(',') : String(value));
+            }}
+            request.searchParams.set('page',String(page));
+            const {{props,url}}=await fetchProps(request);
+            const root=props[{json.dumps(preferred)}];
+            const result=readPage(root,page,{json.dumps(preferred)});
+            if(page>1 && result.last!==last) throw Error('Shiftino page count changed during the update');
+            last=result.last;
+            nextUrl=root.next_page_url;
+            out.push({{page,last_page:last,data:result.rows,props,raw_payload:props,request_url:url,request_params:params,source_complete:page===last,payload_type:'inertia'}});
           }}return JSON.stringify(out)
         }})()'''
 
     def _groups_expression(self, params: dict[str, Any]) -> str:
         return f'''(async()=>{{
-          const base={json.dumps(self.origin)},out=[];const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-          const fetchProps=async path=>{{const u=new URL(path,base);let last;for(let attempt=0;attempt<6;attempt++){{try{{const r=await fetch(u,{{credentials:'same-origin',signal:AbortSignal.timeout(30000),headers:{{'X-Requested-With':'XMLHttpRequest'}}}});if(r.redirected && !new URL(r.url).pathname.startsWith('/admin/')) throw Error('SHIFTINO_LOGIN_REQUIRED');if(r.status===401||r.status===403) throw Error('SHIFTINO_LOGIN_REQUIRED');if(r.status===429||r.status>=500){{last=Error('HTTP '+r.status);await sleep(Math.min(90000,2500*2**attempt+Math.random()*1000));continue}}if(!r.ok)throw Error('HTTP '+r.status+' '+u);const d=new DOMParser().parseFromString(await r.text(),'text/html');const node=d.querySelector('#app');if(!node)throw Error('Missing #app '+u);return {{props:JSON.parse(node.getAttribute('data-page')).props,url:u.toString()}}}}catch(e){{last=e;if(String(e).includes('SHIFTINO_LOGIN_REQUIRED')||attempt===3)throw e;await sleep(Math.min(90000,2500*2**attempt+Math.random()*1000))}}}}throw last}};
-          const arr=(v)=>{{if(Array.isArray(v))return v;if(v&&Array.isArray(v.data))return v.data;throw Error('Missing group or user rows');}};const index=await fetchProps('/admin/user-groups');const groups=arr(index.props.groups).filter(g=>g.is_active!==false);out.push({{page:1,last_page:groups.length||1,data:[],props:index.props,raw_payload:index.props,request_url:index.url,request_params:{{}},source_complete:false,payload_type:'inertia'}});
-          let page=1;for(const group of groups){{const detail=await fetchProps('/admin/user-groups/'+encodeURIComponent(group.id));const members=arr(detail.props.assignedUsers||detail.props.members||detail.props.users);out.push({{page:++page,last_page:groups.length+2,data:[{{group,members}}],props:detail.props,raw_payload:detail.props,request_url:detail.url,request_params:{{}},source_complete:false,payload_type:'inertia'}});await sleep(2200)}}
-          const first=await fetchProps('/admin/users?page=1');const userRoot=first.props.users;const users=arr(userRoot);const last=userRoot.last_page||1;out.push({{page:++page,last_page:groups.length+last+1,data:[{{__users_directory:users}}],props:first.props,raw_payload:first.props,request_url:first.url,request_params:{{page:1}},source_complete:last===1,payload_type:'inertia'}});
-          for(let p=2;p<=last;p++){{const current=await fetchProps('/admin/users?page='+p);const root=current.props.users||{{data:[]}};out.push({{page:++page,last_page:groups.length+last+1,data:[{{__users_directory:arr(root)}}],props:current.props,raw_payload:current.props,request_url:current.url,request_params:{{page:p}},source_complete:p===last,payload_type:'inertia'}})}}
+          const base={json.dumps(self.origin)},out=[];
+          {_FETCH_INERTIA}
+          const append = ({{props,url}}, data, requestParams) => out.push({{
+            page:out.length+1,data,props,raw_payload:props,request_url:url,request_params:requestParams,
+            source_complete:false,payload_type:'inertia'
+          }});
+          const readDirectory = async (path, key, collect) => {{
+            for(let page=1,last=1;page<=last;page++){{
+              const result=await fetchProps(path+'?page='+page);
+              const series=readPage(result.props[key],page,key);
+              if(page>1 && series.last!==last) throw Error('Shiftino page count changed for '+key);
+              last=series.last;
+              append(result, collect(series.rows), {{page}});
+            }}
+          }};
+          const groups=[];
+          await readDirectory('/admin/user-groups','groups',rows=>{{
+            groups.push(...rows.filter(group=>group.is_active!==false));
+            return [];
+          }});
+          for(const group of groups){{
+            const detail=await fetchProps('/admin/user-groups/'+encodeURIComponent(group.id));
+            const {{rows:members,last}}=readPage(detail.props.assignedUsers||detail.props.members||detail.props.users,1,'group '+group.id);
+            if(last!==1) throw Error('Incomplete membership data for group '+group.id);
+            append(detail,[{{group,members}}],{{group_id:group.id}});
+            await sleep(2200);
+          }}
+          await readDirectory('/admin/users','users',rows=>[{{__users_directory:rows}}]);
+          for(const page of out) page.last_page=out.length;
+          out.at(-1).source_complete=true;
           return JSON.stringify(out)
         }})()'''
 
     def _reservations_expression(self, params: dict[str, Any]) -> str:
         shift_ids = params.get("shift_ids") or []
         return f'''(async()=>{{
-          const base={json.dumps(self.origin)},ids={json.dumps(shift_ids, ensure_ascii=False)},out=[];const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-          const fetchProps=async path=>{{const u=new URL(path,base);let last;for(let attempt=0;attempt<6;attempt++){{try{{const r=await fetch(u,{{credentials:'same-origin',signal:AbortSignal.timeout(30000),headers:{{'X-Requested-With':'XMLHttpRequest'}}}});if(r.redirected && !new URL(r.url).pathname.startsWith('/admin/')) throw Error('SHIFTINO_LOGIN_REQUIRED');if(r.status===401||r.status===403) throw Error('SHIFTINO_LOGIN_REQUIRED');if(r.status===429||r.status>=500){{last=Error('HTTP '+r.status);await sleep(Math.min(90000,2500*2**attempt+Math.random()*1000));continue}}if(!r.ok)throw Error('HTTP '+r.status+' '+u);const d=new DOMParser().parseFromString(await r.text(),'text/html');const node=d.querySelector('#app');if(!node)throw Error('Missing #app '+u);return {{props:JSON.parse(node.getAttribute('data-page')).props,url:u.toString()}}}}catch(e){{last=e;if(String(e).includes('SHIFTINO_LOGIN_REQUIRED')||attempt===3)throw e;await sleep(Math.min(90000,2500*2**attempt+Math.random()*1000))}}}}throw last}};
-          const find=(p)=>{{for(const k of ['reservations','shiftReservations','assignedUsers','bookedUsers','bookings','users']){{const v=p[k];if(Array.isArray(v))return v;if(v&&Array.isArray(v.data))return v.data;}}for(const v of Object.values(p)){{if(v&&typeof v==='object'&&!Array.isArray(v)){{const a=find(v);if(a!==null)return a;}}}}return null}};
-          let page=0;for(const id of ids){{const detail=await fetchProps('/admin/shifts/'+encodeURIComponent(id));const source=find(detail.props);if(source===null)throw Error('Missing reservations for shift '+id);const rows=source.map(x=>{{const user=x.user&&typeof x.user==='object'?x.user:x;return {{...user,user,user_id:x.user_id||user.id||user.user_id,shift_id:id,reservation_id:x.reservation_id||x.reservationId||(user!==x?x.id:null),status:x.status||x.reservation_status||'reserved',reserved_at:x.reserved_at||x.created_at||null,canceled_at:x.canceled_at||null}}}});out.push({{page:++page,last_page:ids.length||1,data:rows,props:detail.props,raw_payload:detail.props,request_url:detail.url,request_params:{{shift_id:id}},source_complete:true,payload_type:'inertia'}});await sleep(2200)}}return JSON.stringify(out)
+          const base={json.dumps(self.origin)},ids={json.dumps(shift_ids, ensure_ascii=False)},out=[];
+          {_FETCH_INERTIA}
+          const find=(props)=>{{
+            for(const key of ['reservations','shiftReservations','assignedUsers','bookedUsers','bookings','users']){{
+              const value=props[key];
+              if(Array.isArray(value) || Array.isArray(value?.data)) return value;
+            }}
+            for(const value of Object.values(props)){{
+              if(value && typeof value==='object' && !Array.isArray(value)){{
+                const match=find(value);
+                if(match!==undefined) return match;
+              }}
+            }}
+          }};
+          for(const id of ids){{
+            const {{props,url}}=await fetchProps('/admin/shifts/'+encodeURIComponent(id));
+            const {{rows,last}}=readPage(find(props),1,'reservations for shift '+id);
+            if(last!==1) throw Error('Incomplete reservations for shift '+id);
+            const reservations=rows.map(row=>{{
+              const user=row.user && typeof row.user==='object' ? row.user : (row.user_id ? {{
+                id:row.user_id, name:row.user_name||row.name, mobile:row.user_mobile||row.mobile,
+                employee_code:row.user_employee_code||row.employee_code
+              }} : row);
+              return {{...user,user,user_id:row.user_id||user.id||user.user_id,shift_id:id,
+                reservation_id:row.reservation_id||row.reservationId||(user!==row?row.id:null),
+                status:row.status||row.reservation_status||'reserved',reserved_at:row.reserved_at||row.created_at||null,
+                canceled_at:row.canceled_at||null}};
+            }});
+            out.push({{page:out.length+1,last_page:ids.length,data:reservations,props,raw_payload:props,
+              request_url:url,request_params:{{shift_id:id}},source_complete:true,payload_type:'inertia'}});
+            if(out.length<ids.length) await sleep(2200);
+          }}return JSON.stringify(out)
         }})()'''
 
 
