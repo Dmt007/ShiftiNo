@@ -82,13 +82,26 @@ UNIQUE_REAL_SHIFT_SQL = """(SELECT COUNT(*) FROM shifts other
     WHERE other.shift_core_key={shift}.shift_core_key AND other.canceled_at IS NULL
       AND other.source_shift_id NOT LIKE 'excel-shift:%')=1"""
 
+WORKBOOK_BOOKING_ID_SQL = "COALESCE(r.workbook_reservation_id,r.source_reservation_id)"
+
 REPORT_BOOKING_SQL = f"""(r.source_shift_id NOT LIKE 'excel-shift:%' OR NOT EXISTS (
-    SELECT 1 FROM shift_reservations canonical JOIN shifts real ON real.source_shift_id=canonical.source_shift_id
-    WHERE canonical.source_user_id=r.source_user_id
-      AND (canonical.workbook_reservation_id=COALESCE(r.workbook_reservation_id,r.source_reservation_id)
-           OR canonical.source_reservation_id=COALESCE(r.workbook_reservation_id,r.source_reservation_id)
-           OR (real.shift_core_key=s.shift_core_key AND {UNIQUE_REAL_SHIFT_SQL.format(shift="real")}))
+    SELECT 1 FROM shift_reservations canonical
+    JOIN shifts real ON real.source_shift_id=canonical.source_shift_id
+    WHERE canonical.workbook_reservation_id={WORKBOOK_BOOKING_ID_SQL}
+      AND canonical.source_user_id=r.source_user_id
       AND real.source_shift_id NOT LIKE 'excel-shift:%' AND real.canceled_at IS NULL
+    UNION ALL
+    SELECT 1 FROM shift_reservations canonical
+    JOIN shifts real ON real.source_shift_id=canonical.source_shift_id
+    WHERE canonical.source_reservation_id={WORKBOOK_BOOKING_ID_SQL}
+      AND canonical.source_user_id=r.source_user_id
+      AND real.source_shift_id NOT LIKE 'excel-shift:%' AND real.canceled_at IS NULL
+    UNION ALL
+    SELECT 1 FROM shifts real
+    CROSS JOIN shift_reservations canonical ON canonical.source_shift_id=real.source_shift_id
+    WHERE real.shift_core_key=s.shift_core_key AND canonical.source_user_id=r.source_user_id
+      AND real.source_shift_id NOT LIKE 'excel-shift:%' AND real.canceled_at IS NULL
+      AND {UNIQUE_REAL_SHIFT_SQL.format(shift="real")}
 )) AND (r.workbook_reservation_id IS NOT NULL OR NOT EXISTS (
     SELECT 1 FROM shift_reservations verified
     JOIN users person ON person.source_user_id=verified.source_user_id

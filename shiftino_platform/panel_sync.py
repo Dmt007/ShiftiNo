@@ -216,7 +216,10 @@ class PanelSync:
                     if result.get("error_code") in BROWSER_SESSION_ERRORS:
                         connection_error = SourceError(result["error"], result["error_code"])
                     if source == "shifts":
-                        shift_data_ready = result["status"] == "succeeded"
+                        # A malformed shift does not prevent syncing reservations for saved shifts.
+                        shift_data_ready = result["status"] == "succeeded" or (
+                            result["status"] == "partial" and result["rows_written"] > 0
+                        )
                         if shift_data_ready:
                             shift_ids = [
                                 row["source_shift_id"] for row in db.rows(

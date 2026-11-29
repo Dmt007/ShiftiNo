@@ -188,9 +188,11 @@ def _parse_capacity(item: dict[str, Any], db: Database, run_id: int, sid: str) -
     except (TypeError, ValueError):
         db.issue(run_id, "blocking", "SHIFT_CAPACITY_NOT_INTEGER", "shift", sid, item)
         return None
-    if capacity < 0 or booked < 0 or booked > capacity:
+    if capacity < 0 or booked < 0:
         db.issue(run_id, "blocking", "SHIFT_CAPACITY_INVALID", "shift", sid, {"capacity": capacity, "booked": booked})
         return None
+    if booked > capacity:
+        db.issue(run_id, "warning", "SHIFT_OVER_CAPACITY", "shift", sid, {"capacity": capacity, "booked": booked})
     return capacity, booked
 
 
@@ -465,7 +467,7 @@ def sync_reservations(db: Database, client: Any, params: dict[str, Any] | None =
                 if count_type == "text" and expected.isdecimal() and len(expected) <= 19:
                     expected = int(expected)
                 if (detail_shift_id != sid or count_type not in {"integer", "text"}
-                        or type(expected) is not int or not 0 <= expected <= capacity):
+                        or type(expected) is not int or expected < 0):
                     db.issue(run_id, "blocking", "RESERVATION_DETAIL_COUNT_INVALID", "shift", sid, {
                         "shift_id": sid, "detail_shift_id": detail_shift_id, "detail_booked_count": expected,
                         "stored_capacity": capacity,
@@ -486,6 +488,8 @@ def sync_reservations(db: Database, client: Any, params: dict[str, Any] | None =
                 # Leave a shift refreshed by another run during this crawl intact.
                 if detail is not None and expected != saved_count and last_seen_at <= run_started_at:
                     db.conn.execute("UPDATE shifts SET booked_count=? WHERE source_shift_id=?", (expected, sid))
+                    if saved_count <= capacity < expected:
+                        db.issue(run_id, "warning", "SHIFT_OVER_CAPACITY", "shift", sid, {"capacity": capacity, "booked": expected})
                 current = db.rows("SELECT source_user_id FROM shift_reservations WHERE source_shift_id=? AND status NOT IN ('canceled','cancelled')", (sid,))
                 for row in current:
                     if (sid, row["source_user_id"]) not in reservations:

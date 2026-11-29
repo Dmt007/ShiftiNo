@@ -43,6 +43,7 @@ class Database:
         self.conn.create_function("report_attendance_outcome", 5, attendance_outcome, deterministic=True)
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.execute("PRAGMA journal_mode = WAL")
+        self.conn.execute("PRAGMA cache_size = -65536")
         self._lock = threading.RLock()
 
     def close(self) -> None:

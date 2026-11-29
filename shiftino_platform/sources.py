@@ -499,7 +499,7 @@ class CdpClient:
               }}
             }}
           }};
-          for(const id of ids){{
+          const readReservations = async id => {{
             const {{props,url}}=await fetchProps('/admin/shifts/'+encodeURIComponent(id));
             const {{rows,last}}=readPage(find(props),1,'reservations for shift '+id);
             if(last!==1) throw Error('Incomplete reservations for shift '+id);
@@ -513,8 +513,11 @@ class CdpClient:
                 status:row.status||row.reservation_status||'reserved',reserved_at:row.reserved_at||row.created_at||null,
                 canceled_at:row.canceled_at||null}};
             }});
-            out.push({{page:out.length+1,last_page:ids.length,data:reservations,props,raw_payload:props,
-              request_url:url,request_params:{{shift_id:id}},source_complete:true,payload_type:'inertia'}});
+            return {{data:reservations,props,raw_payload:props,
+              request_url:url,request_params:{{shift_id:id}},source_complete:true,payload_type:'inertia'}};
+          }};
+          for(let offset=0;offset<ids.length;offset+=2){{
+            out.push(...await Promise.all(ids.slice(offset,offset+2).map(readReservations)));
             if(out.length<ids.length) await sleep(2200);
           }}return JSON.stringify(out)
         }})()'''

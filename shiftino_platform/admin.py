@@ -86,7 +86,7 @@ def shift_attendance_counts(db: Database, where: str = "s.canceled_at IS NULL", 
 
 
 def dashboard(db: Database) -> dict:
-    metrics = dict(db.rows("SELECT COUNT(*) total, COALESCE(SUM(booked_count),0) reserved, COALESCE(SUM(CASE WHEN is_active=1 THEN total_capacity-booked_count ELSE 0 END),0) open FROM shifts WHERE canceled_at IS NULL")[0])
+    metrics = dict(db.rows("SELECT COUNT(*) total, COALESCE(SUM(booked_count),0) reserved, COALESCE(SUM(CASE WHEN is_active=1 THEN MAX(0,total_capacity-booked_count) ELSE 0 END),0) open FROM shifts WHERE canceled_at IS NULL")[0])
     metrics.update(dict(db.rows("SELECT SUM(CASE WHEN is_active=1 THEN 1 ELSE 0 END) active_shifts, SUM(CASE WHEN booked_count>total_capacity THEN 1 ELSE 0 END) over_capacity FROM shifts WHERE canceled_at IS NULL")[0]))
     attendance_by_shift = shift_attendance_counts(db)
     metrics["present"] = sum(row["present_count"] for row in attendance_by_shift.values())
@@ -103,7 +103,7 @@ def dashboard(db: Database) -> dict:
         item = grouped.setdefault(key, {"work_date": work_date, "task_name": shift["task_name"], "location": location, "shift_name": shift_name, "reserved": 0, "open": 0, "attendance_count": 0})
         item["reserved"] += int(shift["booked_count"] or 0)
         if shift["is_active"]:
-            item["open"] += int(shift["total_capacity"] or 0) - int(shift["booked_count"] or 0)
+            item["open"] += max(0, int(shift["total_capacity"] or 0) - int(shift["booked_count"] or 0))
         item["attendance_count"] += attendance_by_shift.get(shift["source_shift_id"], {}).get("present_count", 0)
     present_by_plan = {}
     for key, group in grouped.items():
@@ -203,12 +203,16 @@ def people_performance_rows(db: Database, date_from: str = "", date_to: str = ""
         SELECT r.source_user_id, {BOOKING_KIND_SQL} kind, {ATTENDANCE_OUTCOME_SQL} outcome
         FROM shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
         {ATTENDANCE_JOIN_SQL} WHERE {' AND '.join(conditions)} AND {REPORT_BOOKING_SQL}
+    ), totals AS (
+        SELECT source_user_id,
+            SUM(kind IS 'booked') reserved_count, SUM(kind IS 'canceled') canceled_count,
+            SUM(outcome IS 'present') attended_count, SUM(outcome IS 'absent') absent_count
+        FROM facts GROUP BY source_user_id
     )
     SELECT u.source_user_id,u.name,u.mobile,u.employee_code,
-        SUM(f.kind IS 'booked') reserved_count, SUM(f.kind IS 'canceled') canceled_count,
-        SUM(f.outcome IS 'present') attended_count, SUM(f.outcome IS 'absent') absent_count
-    FROM users u {join} facts f ON f.source_user_id=u.source_user_id
-    GROUP BY u.source_user_id""", args)
+        COALESCE(f.reserved_count,0) reserved_count, COALESCE(f.canceled_count,0) canceled_count,
+        COALESCE(f.attended_count,0) attended_count, COALESCE(f.absent_count,0) absent_count
+    FROM users u {join} totals f ON f.source_user_id=u.source_user_id""", args)
     for row in rows:
         booked = row["reserved_count"]
         row["absence_rate"] = round(100 * row["absent_count"] / booked, 1) if booked else None
