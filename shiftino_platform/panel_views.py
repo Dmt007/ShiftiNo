@@ -86,6 +86,7 @@ def report(
     cards: tuple[tuple[str, object, str], ...] = (),
     extra_fields: tuple[tuple[str, str, str], ...] = (),
     export: str = "",
+    actions: str = "",
     note: str = "",
     total: int | None = None,
 ) -> str:
@@ -100,7 +101,8 @@ def report(
         + table(label, visible, columns, rates=rates, footer=paging(path, fields, page, count, unit),
                 empty="No results match the selected filters.")
     )
-    actions = link(with_query(export, fields), "Download Excel") if export else ""
+    if export:
+        actions += link(with_query(export, fields), "Download Excel")
     return layout(path, title, description, content, actions=actions)
 
 

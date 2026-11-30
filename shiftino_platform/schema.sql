@@ -207,6 +207,35 @@ CREATE TABLE IF NOT EXISTS audit_log (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS warning_batches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date_from TEXT NOT NULL,
+  date_to TEXT NOT NULL,
+  reservation_unit TEXT NOT NULL CHECK (reservation_unit IN ('days', 'shifts', 'absences')),
+  minimum_bookings INTEGER NOT NULL CHECK (minimum_bookings > 0),
+  absence_threshold_bp INTEGER CHECK (absence_threshold_bp BETWEEN 0 AND 10000),
+  additional_absences INTEGER NOT NULL CHECK (additional_absences > 0),
+  message_template TEXT,
+  period TEXT NOT NULL,
+  excluded_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE(date_from, date_to, reservation_unit, minimum_bookings,
+         absence_threshold_bp, additional_absences, message_template, period)
+);
+
+CREATE TABLE IF NOT EXISTS warning_recipients (
+  batch_id INTEGER NOT NULL REFERENCES warning_batches(id),
+  mobile TEXT NOT NULL,
+  source_user_id TEXT NOT NULL,
+  employee_code TEXT,
+  name TEXT NOT NULL,
+  absence_count INTEGER NOT NULL CHECK (absence_count > 0),
+  reserved_days INTEGER,
+  reserved_count INTEGER,
+  sent_at TEXT,
+  PRIMARY KEY(batch_id, mobile)
+);
+
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS sync_locks (

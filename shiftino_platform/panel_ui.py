@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 
 NAVIGATION = (
     ("Workspace", (("/", "Overview"), ("/sync", "Update data"), ("/plans", "Daily plans"))),
-    ("Reports", (("/hr-analytics", "HR analytics"), ("/shift-performance", "Shift performance"), ("/performance", "People performance"), ("/attendance-audit", "Attendance audit"))),
+    ("Reports", (("/hr-analytics", "HR analytics"), ("/shift-performance", "Shift performance"), ("/performance", "People performance"), ("/attendance-audit", "Attendance audit"), ("/attendance-warnings", "Attendance warnings"))),
     ("Records", (("/shifts", "Shifts"), ("/reservations", "Reservations"), ("/attendance", "Attendance"), ("/users", "Users"), ("/groups", "Groups"))),
     ("System", (("/sync-runs", "Sync runs"), ("/issues", "Data quality"), ("/snapshots", "Raw snapshots"), ("/history", "Entity history"), ("/audit", "Audit log"))),
 )
@@ -120,6 +120,9 @@ STATUS = {
     "absent": ("Absent", "bad"), "pending": ("Pending", "warn"), "unknown": ("Unknown", "neutral"),
     "canceled": ("Canceled", "neutral"), "cancelled": ("Canceled", "neutral"),
     "reserved": ("Reserved", "info"), "confirmed": ("Confirmed", "good"), "completed": ("Completed", "good"),
+    "To send": ("To send", "warn"), "Sent": ("Sent", "good"),
+    "No shifts yet": ("No shifts yet", "neutral"), "Watching": ("Watching", "info"),
+    "Threshold reached": ("Threshold reached", "warn"),
     "Target booked": ("Target booked", "good"), "No shift listed": ("No shift listed", "bad"),
     "Insufficient open slots": ("Insufficient open slots", "warn"), "Recruit for open slots": ("Recruit for open slots", "info"),
     "Capacity opened": ("Capacity opened", "good"), "Open more capacity": ("Open more capacity", "warn"),
@@ -165,11 +168,20 @@ def table(
     actions: str = "",
     empty: str = "No records found.",
     show_heading: bool = True,
+    selection: str = "",
 ) -> str:
     numeric = {key for key in columns if key in rates or (rows and isinstance(rows[0].get(key), (int, float)) and key != "is_active")}
     cells = []
     for row in rows:
-        cells.append("<tr>" + "".join(
+        checkbox = ""
+        if selection:
+            value = row.get(selection)
+            control = (
+                f'<input type="checkbox" name="{escape(selection)}" value="{escape(str(value))}" '
+                f'aria-label="{escape(str(row.get("name", value)))}">' if value else ""
+            )
+            checkbox = f'<td class="selection">{control}</td>'
+        cells.append("<tr>" + checkbox + "".join(
             f'<td class="{"number" if key in numeric else "text"}{" task-name" if key == "task_name" else ""}">'
             f'{_cell(key, row.get(key), rates)}</td>' for key in columns
         ) + "</tr>")
@@ -177,7 +189,9 @@ def table(
         f'<th scope="col" class="{"number" if key in numeric else "text"}">{escape(title)}</th>'
         for key, title in columns.items()
     )
-    body = "".join(cells) or f'<tr><td colspan="{len(columns)}" class="empty">{escape(empty)}</td></tr>'
+    if selection:
+        head = '<th scope="col" class="selection"><input type="checkbox" data-select-all aria-label="Select all unsent recipients"></th>' + head
+    body = "".join(cells) or f'<tr><td colspan="{len(columns) + bool(selection)}" class="empty">{escape(empty)}</td></tr>'
     heading = f'<header class="section-heading"><h2>{escape(label)}</h2>{actions}</header>' if show_heading else ""
     return (
         '<section class="panel data-panel">' + heading

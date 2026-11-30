@@ -27,6 +27,12 @@ from .report_dimensions import ATTENDANCE_JOIN_SQL, ATTENDANCE_OUTCOME_SQL, ATTE
 from .sources import CdpClient, SourceError
 from .sync_page import sync_page
 from .plans import load_plan_file
+from .warning_views import warning_page
+from .warnings import (
+    LEGACY_SMS_MESSAGE, WARNING_EXPORT, WARNING_PATH, WARNING_TEMPLATE_EXPORT, prepare_warning_batch,
+    delete_warning_batch, record_warning_dispatch, update_warning_message, warning_follow_up, warning_recipients,
+    warning_settings, warning_workbook,
+)
 from .xlsx_export import write_sheet
 
 
@@ -200,16 +206,19 @@ def people_performance_rows(db: Database, date_from: str = "", date_to: str = ""
         conditions.append("s.start_at < date(?, '+1 day')"); args.append(date_to)
     join = "JOIN" if date_from or date_to else "LEFT JOIN"
     rows = db.rows(f"""WITH facts AS (
-        SELECT r.source_user_id, {BOOKING_KIND_SQL} kind, {ATTENDANCE_OUTCOME_SQL} outcome
+        SELECT r.source_user_id, substr(s.start_at, 1, 10) work_date,
+            {BOOKING_KIND_SQL} kind, {ATTENDANCE_OUTCOME_SQL} outcome
         FROM shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
         {ATTENDANCE_JOIN_SQL} WHERE {' AND '.join(conditions)} AND {REPORT_BOOKING_SQL}
     ), totals AS (
         SELECT source_user_id,
             SUM(kind IS 'booked') reserved_count, SUM(kind IS 'canceled') canceled_count,
+            COUNT(DISTINCT CASE WHEN kind='booked' THEN work_date END) reserved_days,
             SUM(outcome IS 'present') attended_count, SUM(outcome IS 'absent') absent_count
         FROM facts GROUP BY source_user_id
     )
     SELECT u.source_user_id,u.name,u.mobile,u.employee_code,
+        COALESCE(f.reserved_days,0) reserved_days,
         COALESCE(f.reserved_count,0) reserved_count, COALESCE(f.canceled_count,0) canceled_count,
         COALESCE(f.attended_count,0) attended_count, COALESCE(f.absent_count,0) absent_count
     FROM users u {join} totals f ON f.source_user_id=u.source_user_id""", args)
@@ -414,6 +423,80 @@ class Handler(BaseHTTPRequestHandler):
                 sheet.auto_filter.ref = sheet.dimensions
         return self.send_workbook(workbook, f"hr-{view}", {"report": view, **fields})
 
+    def serve_warning_report(self, fields: dict, *, error: str = "", status: int = 200) -> None:
+        batches = self.db.rows("""SELECT b.*, COUNT(w.mobile) AS recipient_count, COUNT(w.sent_at) AS sent_count
+            FROM warning_batches b JOIN warning_recipients w ON w.batch_id=b.id
+            GROUP BY b.id ORDER BY b.id DESC""")
+        if fields.get("batch"):
+            batch = next((item for item in batches if str(item["id"]) == fields["batch"]), None)
+            if batch is None:
+                error, status = "This warning batch was not found.", 404
+        else:
+            date_from, date_to = fields.get("date_from"), fields.get("date_to")
+            if error:
+                batch = None
+            elif date_from or date_to:
+                batch = next((item for item in batches if
+                              (item["date_from"], item["date_to"]) == (date_from, date_to)), None)
+            else:
+                batch = batches[0] if batches else None
+        rows = []
+        if batch:
+            rows = warning_recipients(self.db, batch["id"])
+            follow_up = warning_follow_up(self.db, batch["id"]) if any(row["sent_at"] for row in rows) else {}
+            for row in rows:
+                row["status"] = "Sent" if row["sent_at"] else "To send"
+                if row["sent_at"]:
+                    counts = follow_up.get(row["mobile"], {})
+                    for key in ("booked_after", "present_after", "absent_after", "unresolved_after"):
+                        row[key] = counts.get(key, 0)
+                    if row["absent_after"] >= row["additional_absences"]:
+                        row["follow_up"] = "Threshold reached"
+                    else:
+                        row["follow_up"] = "Watching" if row["booked_after"] else "No shifts yet"
+                else:
+                    row["recipient"] = row["mobile"]
+        return self.send_body(warning_page(fields, batches, batch, rows, error=error,
+                                           recorded=fields.get("recorded", "")), status)
+
+    def post_warning_report(self) -> None:
+        fields = {}
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 64 * 1024:
+                raise ValueError("Invalid warning form size.")
+            form = parse_qs(self.rfile.read(length).decode("utf-8"), keep_blank_values=True)
+            fields = {key: values[0] for key, values in form.items()}
+            if fields.get("action") == "prepare":
+                settings = warning_settings(fields)
+                people = people_performance_rows(self.db, settings.date_from, settings.date_to)
+                batch_id = prepare_warning_batch(self.db, settings, people)
+                self.db.audit("prepare_warning_batch", self.client_address[0], self.path, {"batch": batch_id})
+                target = with_query(WARNING_PATH, {"batch": batch_id})
+            elif fields.get("action") == "update_template":
+                batch_id = int(fields.get("batch", "0"))
+                update_warning_message(self.db, batch_id, fields)
+                self.db.audit("update_warning_template", self.client_address[0], self.path, {"batch": batch_id})
+                target = with_query(WARNING_PATH, {"batch": batch_id, "template_saved": "1"})
+            elif fields.get("action") == "delete":
+                batch_id = int(fields.get("batch", "0"))
+                deleted = delete_warning_batch(self.db, batch_id)
+                self.db.audit("delete_warning_batch", self.client_address[0], self.path, deleted)
+                target = with_query(WARNING_PATH, {"deleted": "1"})
+            elif fields.get("action") == "record":
+                batch_id = int(fields.get("batch", "0"))
+                recorded = record_warning_dispatch(self.db, batch_id, form.get("recipient", []), fields.get("sent_at", ""))
+                self.db.audit("record_warning_sms_sent", self.client_address[0], self.path,
+                              {"batch": batch_id, "recorded": recorded})
+                target = with_query(WARNING_PATH, {"batch": batch_id, "recorded": recorded})
+            else:
+                raise ValueError("Unsupported warning action.")
+        except ValueError as exc:
+            return self.serve_warning_report(fields, error=str(exc), status=400)
+        self.send_response(303)
+        self.send_header("Location", target)
+        self.end_headers()
+
     def do_POST(self) -> None:
         if not self._authorized():
             return self.send_json({"error": "unauthorized"}, 401)
@@ -434,6 +517,8 @@ class Handler(BaseHTTPRequestHandler):
 
         parsed = urlparse(self.path)
         query = {key: values[0] for key, values in parse_qs(parsed.query).items()}
+        if parsed.path == WARNING_PATH:
+            return self.post_warning_report()
         if parsed.path == "/api/import-shift-range":
             return self.start_range_update(query)
         if parsed.path == "/api/sync/open-shiftino":
@@ -530,12 +615,39 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_body(overview(dashboard(self.db)))
         if path in {HR_PATH, HR_EXPORT}:
             return self.serve_hr_report(query, export=path == HR_EXPORT)
+        if path == WARNING_PATH:
+            return self.serve_warning_report({key: values[0] for key, values in query.items()})
+        if path in (WARNING_EXPORT, WARNING_TEMPLATE_EXPORT):
+            try:
+                batch_id = int(query.get("batch", [""])[0])
+            except ValueError:
+                return self.send_json({"error": "Choose a warning batch."}, 400)
+            if path == WARNING_TEMPLATE_EXPORT:
+                rows = self.db.rows("SELECT message_template FROM warning_batches WHERE id=?", (batch_id,))
+                if not rows:
+                    return self.send_json({"error": "This warning batch was not found."}, 404)
+                payload = (rows[0]["message_template"] or LEGACY_SMS_MESSAGE).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Disposition", f"attachment; filename=attendance-warning-template-{batch_id}.txt")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                return self.wfile.write(payload)
+            recipients = warning_recipients(self.db, batch_id)
+            if not recipients:
+                return self.send_json({"error": "This warning batch was not found."}, 404)
+            rows = [row for row in recipients if not row["sent_at"]]
+            if not rows:
+                return self.send_json({"error": "All SMS sends in this batch have been recorded."}, 409)
+            return self.send_workbook(warning_workbook(rows), f"attendance-warnings-{batch_id}",
+                                      {"batch": batch_id, "rows": len(rows)})
         if path == "/performance":
             date_from = query.get("date_from", [""])[0]
             date_to = query.get("date_to", [""])[0]
             rows = people_performance_rows(self.db, date_from, date_to)
             fields = {"date_from": date_from, "date_to": date_to}
-            columns = {"name": "Person", "employee_code": "Employee code", "reserved_count": "Booked",
+            columns = {"name": "Person", "employee_code": "Employee code", "reserved_days": "Booked days",
+                       "reserved_count": "Booked shifts",
                        "canceled_count": "Canceled", "attended_count": "Present", "absent_count": "Absent",
                        "absence_rate": "Absent rate of booked"}
             cards = (
@@ -548,6 +660,7 @@ class Handler(BaseHTTPRequestHandler):
                 path, "People performance", "Review bookings, attendance and absences by person.",
                 rows, columns, fields, requested_page, label="People", unit="people",
                 rates=("absence_rate",), cards=cards, export="/api/export/performance.xlsx",
+                actions=link(with_query(WARNING_PATH, fields), "Attendance warnings"),
                 note="A pending record counts as absent when its source was captured after shift end.",
             ))
         if path == "/attendance-audit":

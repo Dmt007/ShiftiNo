@@ -52,9 +52,46 @@ class Database:
 
     def init(self) -> None:
         with self._lock:
-            self.conn.executescript(SCHEMA.read_text(encoding="utf-8"))
+            schema = SCHEMA.read_text(encoding="utf-8")
+            self.conn.executescript(schema)
+            self._migrate_warning_batches(schema)
             self._migrate_existing_schema()
             self.conn.commit()
+
+    def _migrate_warning_batches(self, schema: str) -> None:
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(warning_batches)")}
+        if "minimum_absences" not in columns:
+            return
+
+        recipient_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(warning_recipients)")}
+        used_booked_days = ("EXISTS (SELECT 1 FROM warning_recipients w WHERE w.batch_id=b.id AND w.reserved_days IS NOT NULL)"
+                            if "reserved_days" in recipient_columns else "0")
+        original = "CREATE TABLE IF NOT EXISTS warning_batches ("
+        definition = schema.split(original, 1)[1].split(";", 1)[0]
+        # Rebuild the old UNIQUE constraint while keeping batch IDs and their recipients.
+        self.conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            with self.transaction(immediate=True) as conn:
+                sequence = conn.execute("SELECT seq FROM sqlite_sequence WHERE name='warning_batches'").fetchone()
+                conn.execute("CREATE TABLE warning_batches_new (" + definition)
+                conn.execute(f"""INSERT INTO warning_batches_new
+                    (id, date_from, date_to, reservation_unit, minimum_bookings,
+                     absence_threshold_bp, additional_absences, period, excluded_count, created_at)
+                    SELECT id, date_from, date_to,
+                        CASE WHEN use_days THEN 'days' ELSE 'absences' END,
+                        CASE WHEN use_days THEN 7 ELSE minimum_absences END,
+                        CASE WHEN use_days THEN 5000 END,
+                        additional_absences, period, excluded_count, created_at
+                    FROM (SELECT b.*, {used_booked_days} AS use_days FROM warning_batches b)""")
+                conn.execute("DROP TABLE warning_batches")
+                conn.execute("ALTER TABLE warning_batches_new RENAME TO warning_batches")
+                if sequence:
+                    conn.execute("DELETE FROM sqlite_sequence WHERE name='warning_batches'")
+                    conn.execute("INSERT INTO sqlite_sequence(name,seq) VALUES ('warning_batches',?)", (sequence["seq"],))
+                if conn.execute("PRAGMA foreign_key_check(warning_recipients)").fetchone():
+                    raise sqlite3.IntegrityError("Warning recipients could not be linked to their saved batches.")
+        finally:
+            self.conn.execute("PRAGMA foreign_keys = ON")
 
     def _migrate_existing_schema(self) -> None:
         migrations = {
@@ -86,6 +123,10 @@ class Database:
             "attendance_events": {
                 "shift_key": "TEXT",
                 "shift_core_key": "TEXT",
+            },
+            "warning_recipients": {
+                "reserved_days": "INTEGER",
+                "reserved_count": "INTEGER",
             },
         }
         for table, columns in migrations.items():
@@ -142,10 +183,10 @@ class Database:
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_attendance_join_key ON attendance_events(shift_key)")
 
     @contextmanager
-    def transaction(self) -> Iterator[sqlite3.Connection]:
+    def transaction(self, *, immediate: bool = False) -> Iterator[sqlite3.Connection]:
         with self._lock:
             try:
-                self.conn.execute("BEGIN")
+                self.conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
                 yield self.conn
                 self.conn.commit()
             except Exception:

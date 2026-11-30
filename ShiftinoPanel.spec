@@ -8,6 +8,7 @@ a = Analysis(
     datas=[
         ('shiftino_platform/schema.sql', 'shiftino_platform'),
         ('shiftino_platform/assets/shiftino-logo.png', 'shiftino_platform/assets'),
+        ('shiftino_platform/assets/shiftino-warning-sms-template.xlsx', 'shiftino_platform/assets'),
     ],
     hiddenimports=[],
     hookspath=[],
