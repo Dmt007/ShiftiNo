@@ -58,6 +58,10 @@ class Database:
             self.conn.executescript(schema)
             self._migrate_warning_batches(schema)
             self._migrate_existing_schema()
+            self.conn.execute("""INSERT OR IGNORE INTO warning_dispatch_history
+                (batch_id, mobile, source_user_id, employee_code, sent_at)
+                SELECT batch_id, mobile, source_user_id, employee_code, sent_at
+                FROM warning_recipients WHERE sent_at IS NOT NULL""")
             self.conn.commit()
 
     def _migrate_warning_batches(self, schema: str) -> None:
@@ -143,14 +147,22 @@ class Database:
         self.conn.execute("""UPDATE attendance_events
             SET status='pending'
             WHERE status='absent'
-              AND json_extract(source_payload,'$.attendance_status_raw') IN ('در انتظار','pending')""")
-        self.conn.execute("UPDATE plans SET created_at=COALESCE(created_at,?), updated_at=COALESCE(updated_at,?)", (stamp, stamp))
-        for row in self.conn.execute("SELECT id,title,start_at,end_at,task_name,task_id,source_payload,location_name,location_code FROM shifts"):
+              AND CASE WHEN json_valid(source_payload)
+                  THEN json_extract(source_payload,'$.attendance_status_raw') END IN ('در انتظار','pending')""")
+        self.conn.execute("""UPDATE plans SET created_at=COALESCE(created_at,?), updated_at=COALESCE(updated_at,?)
+                           WHERE created_at IS NULL OR updated_at IS NULL""", (stamp, stamp))
+        for row in self.conn.execute("""SELECT id,title,start_at,end_at,task_name,task_id,source_payload,
+            location_name,location_code,shift_key,shift_core_key FROM shifts"""):
             try:
-                payload = json.loads(row[6] or "{}")
+                payload = json.loads(row["source_payload"] or "{}")
+                if not isinstance(payload, dict):
+                    continue
                 address = payload.get("location_address") or payload.get("address") or ""
-                task = row[4] or row[5] or ""
-                self.conn.execute("UPDATE shifts SET shift_key=?,shift_core_key=? WHERE id=?", (shift_key(row[1], row[2], row[3], address, task), shift_core_key(row[1], row[2], row[3], task), row[0]))
+                task = row["task_name"] or row["task_id"] or ""
+                parts = (row["title"], row["start_at"], row["end_at"])
+                keys = (shift_key(*parts, address, task), shift_core_key(*parts, task))
+                if keys != (row["shift_key"], row["shift_core_key"]):
+                    self.conn.execute("UPDATE shifts SET shift_key=?,shift_core_key=? WHERE id=?", (*keys, row["id"]))
                 location = known_location(row["location_name"])
                 if location and location != (row["location_name"], row["location_code"]):
                     if row["location_name"] != location[0]:
@@ -159,26 +171,39 @@ class Database:
                         "UPDATE shifts SET location_name=?,location_code=?,source_payload=? WHERE id=?",
                         (*location, dumps(payload), row["id"]),
                     )
-            except (TypeError, ValueError, json.JSONDecodeError):
+            except (TypeError, ValueError):
                 continue
-        for row in self.conn.execute("SELECT id,source_shift_id,source_payload FROM attendance_events"):
+        for row in self.conn.execute("""SELECT a.id,a.source_shift_id,a.source_payload,a.shift_key,a.shift_core_key
+            FROM attendance_events a LEFT JOIN shifts s ON s.source_shift_id=a.source_shift_id
+            WHERE s.source_shift_id IS NULL"""):
             try:
-                payload = json.loads(row[2] or "{}"); shift = payload.get("shift") or {}
-                source_shift_id = row[1] or shift.get("id") or payload.get("shift_id")
+                payload = json.loads(row["source_payload"] or "{}")
+                if not isinstance(payload, dict):
+                    continue
+                shift = payload.get("shift")
+                shift = shift if isinstance(shift, dict) else {}
+                source_shift_id = row["source_shift_id"] or shift.get("id") or payload.get("shift_id")
+                existing = None
                 if source_shift_id:
                     existing = self.conn.execute("SELECT shift_key,shift_core_key FROM shifts WHERE source_shift_id=?", (str(source_shift_id),)).fetchone()
-                    if existing and existing[0]:
-                        self.conn.execute("UPDATE attendance_events SET shift_key=?,shift_core_key=? WHERE id=?", (existing[0], existing[1], row[0])); continue
-                title = shift.get("title")
-                start = shift.get("start_date") or shift.get("start_at")
-                end = shift.get("end_date") or shift.get("end_at")
-                task = shift.get("task_name") or shift.get("task_id") or shift.get("task") or ""
-                address = shift.get("location_address") or shift.get("address") or ""
-                self.conn.execute("UPDATE attendance_events SET shift_key=?,shift_core_key=? WHERE id=?", (shift_key(title, start, end, address, task), shift_core_key(title, start, end, task), row[0]))
-            except (TypeError, ValueError, json.JSONDecodeError):
+                if existing and existing["shift_key"]:
+                    keys = tuple(existing)
+                else:
+                    title = shift.get("title")
+                    start = shift.get("start_date") or shift.get("start_at")
+                    end = shift.get("end_date") or shift.get("end_at")
+                    task = shift.get("task_name") or shift.get("task_id") or shift.get("task") or ""
+                    address = shift.get("location_address") or shift.get("address") or ""
+                    keys = (shift_key(title, start, end, address, task), shift_core_key(title, start, end, task))
+                if keys != (row["shift_key"], row["shift_core_key"]):
+                    self.conn.execute("UPDATE attendance_events SET shift_key=?,shift_core_key=? WHERE id=?", (*keys, row["id"]))
+            except (TypeError, ValueError):
                 continue
-        self.conn.execute("UPDATE attendance_events SET shift_key=(SELECT shift_key FROM shifts WHERE shifts.source_shift_id=attendance_events.source_shift_id),shift_core_key=(SELECT shift_core_key FROM shifts WHERE shifts.source_shift_id=attendance_events.source_shift_id) WHERE source_shift_id IS NOT NULL AND EXISTS (SELECT 1 FROM shifts WHERE shifts.source_shift_id=attendance_events.source_shift_id)")
-        self.conn.execute("UPDATE shift_reservations SET shift_key=(SELECT shift_key FROM shifts WHERE shifts.source_shift_id=shift_reservations.source_shift_id),shift_core_key=(SELECT shift_core_key FROM shifts WHERE shifts.source_shift_id=shift_reservations.source_shift_id) WHERE EXISTS (SELECT 1 FROM shifts WHERE shifts.source_shift_id=shift_reservations.source_shift_id)")
+        for table in ("attendance_events", "shift_reservations"):
+            self.conn.execute(f"""UPDATE {table} AS record
+                SET shift_key=s.shift_key, shift_core_key=s.shift_core_key
+                FROM shifts s WHERE s.source_shift_id=record.source_shift_id
+                  AND (record.shift_key IS NOT s.shift_key OR record.shift_core_key IS NOT s.shift_core_key)""")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_shifts_join_key ON shifts(shift_key)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_shifts_core_key ON shifts(shift_core_key)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_reservations_join_key ON shift_reservations(shift_key)")
@@ -315,13 +340,10 @@ class Database:
             )
 
     def acquire_lock(self, lock_key: str, source_key: str, owner: str) -> bool:
-        with self._lock:
-            try:
-                self.conn.execute("INSERT INTO sync_locks(lock_key,source_key,acquired_at,owner) VALUES(?,?,?,?)", (lock_key, source_key, now(), owner))
-                self.conn.commit()
-                return True
-            except sqlite3.IntegrityError:
-                return False
+        with self.transaction() as conn:
+            cursor = conn.execute("""INSERT INTO sync_locks(lock_key,source_key,acquired_at,owner)
+                VALUES(?,?,?,?) ON CONFLICT(lock_key) DO NOTHING""", (lock_key, source_key, now(), owner))
+            return cursor.rowcount == 1
 
     def release_lock(self, lock_key: str, owner: str) -> None:
         with self._lock:

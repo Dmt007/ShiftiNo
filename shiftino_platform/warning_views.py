@@ -5,7 +5,7 @@ from .panel_ui import layout, link, stats, table, with_query
 from .report_dimensions import TEHRAN
 from .warnings import (
     DEFAULT_ABSENCE_PERCENT, DEFAULT_MINIMUM_BOOKINGS, LEGACY_SMS_MESSAGE, MAX_TEMPLATE_LENGTH, SMS_MESSAGE,
-    WARNING_EXPORT, WARNING_PATH, WARNING_TEMPLATE_EXPORT, render_warning_message,
+    WARNING_EXPORT, WARNING_PATH, WARNING_TEMPLATE_EXPORT, render_warning_message, warning_test_row,
 )
 
 
@@ -191,8 +191,10 @@ def criteria_label(batch: dict) -> str:
 
 
 def warning_gender_cell(row: dict, batch_id: int) -> str:
+    if row["status"] == "Test SMS":
+        return '<span class="muted">—</span>'
     current = row["gender"] if row["gender"] in GENDER_LABELS else "unknown"
-    if row["sent_at"] is not None:
+    if row["status"] != "To send":
         return GENDER_LABELS[current]
     options = "".join(
         f'<option value="{value}"{" selected" if current == value else ""}>{label}</option>'
@@ -257,7 +259,7 @@ def warning_monitoring(batch: dict, rows: list[dict], fields: dict,
 
 def warning_page(fields: dict, batches: list[dict], batch: dict | None, rows: list[dict],
                  *, error: str = "", recorded: str = "", monitored_recipient: dict | None = None,
-                 shift_history: list[dict] | None = None) -> str:
+                 shift_history: list[dict] | None = None, test_contact: dict | None = None) -> str:
     monitoring = fields.get("view") == "monitor"
     saved_settings = batch or {}
     natural_unit = saved_settings.get("reservation_unit", "days")
@@ -357,15 +359,20 @@ def warning_page(fields: dict, batches: list[dict], batch: dict | None, rows: li
     actions = ""
     if batch:
         content += warning_tabs(batch["id"], monitoring)
-        unsent = sum(row["sent_at"] is None for row in rows)
-        sent = len(rows) - unsent
+        unsent = sum(row["status"] == "To send" for row in rows)
+        sent = sum(row["status"] == "Sent" for row in rows)
         cards = stats((("To send", unsent, "warn"), ("Sent", sent, "good")))
         batch_note = f'<p class="overview-notes">{batch["date_from"]} to {batch["date_to"]} · {criteria_label(batch)}.</p>'
+        if len(rows) > unsent + sent:
+            batch_note += '<p class="overview-notes">Only rows marked To send and Test SMS appear in the SMS Excel.</p>'
         if batch["excluded_count"]:
             batch_note += (f'<p class="overview-notes">{batch["excluded_count"]} user records were skipped '
                            'because their name or mobile number was missing, invalid, or conflicting.</p>')
         columns = {**RECIPIENT_COLUMNS, "sent_at": "Sent at (Tehran)"} if sent else RECIPIENT_COLUMNS
-        listing = table("Warning recipients", rows, columns, rates=("absence_rate",),
+        display_rows = [row for row in rows if row["status"] != "Test number"]
+        if unsent and test_contact:
+            display_rows.append(warning_test_row(test_contact, batch))
+        listing = table("Warning recipients", display_rows, columns, rates=("absence_rate",),
                         selection="recipient" if unsent else "", selection_form="warning-dispatch",
                         render_cells={"gender": lambda row: warning_gender_cell(row, batch["id"])})
         gender_notice = ""
@@ -376,7 +383,8 @@ def warning_page(fields: dict, batches: list[dict], batch: dict | None, rows: li
         listing = f'<div id="warning-recipients">{gender_notice}{listing}</div>'
         template = batch["message_template"] or LEGACY_SMS_MESSAGE
         template_url = with_query(WARNING_TEMPLATE_EXPORT, {"batch": batch["id"]})
-        preview = f'<div>Example SMS<pre class="warning-sample" dir="auto">{escape(render_warning_message(template, rows[0]))}</pre></div>'
+        example = next((row for row in rows if row["status"] == "To send"), rows[0])
+        preview = f'<div>Example SMS<pre class="warning-sample" dir="auto">{escape(render_warning_message(template, example))}</pre></div>'
         update_error = bool(error and fields.get("action") == "update_template")
         editor_open = " open" if update_error or fields.get("template_saved") == "1" else ""
         heading = "Saved SMS template" if sent else "Edit SMS template"

@@ -124,11 +124,12 @@ def _first(row: dict[str, Any], *keys: str) -> Any:
     return None
 
 
-def load_plan_file(db: Database, path: str | Path, source: str = "user") -> int:
+def load_plan_file(db: Database, path: str | Path, source: str = "user", *, dry_run: bool = False) -> int:
     path = Path(path)
     if path.suffix.casefold() == ".xlsx":
         targets = _excel_targets(path, f"xlsx:{path.name}" if source == "user" else source)
-        db.upsert_plans(targets)
+        if not dry_run:
+            db.upsert_plans(targets)
         return len(targets)
     value = json.loads(path.read_text(encoding="utf-8"))
     rows = value.get("plans", value) if isinstance(value, dict) else value
@@ -148,5 +149,6 @@ def load_plan_file(db: Database, path: str | Path, source: str = "user") -> int:
             targets.append(plan_entry(dimensions, capacity, attendance, raw.get("source", source)))
         except ValueError as exc:
             raise ValueError(f"Invalid plan for {dimensions[0]}: {exc}") from exc
-    db.upsert_plans(targets)
+    if not dry_run:
+        db.upsert_plans(targets)
     return len(targets)

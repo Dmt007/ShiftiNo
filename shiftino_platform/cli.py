@@ -7,6 +7,7 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 from .admin import serve
 from .db import DEFAULT_DB, Database
@@ -74,10 +75,25 @@ def build_client(fixture_dir: Path | None, attempts: int = 4, base_delay: float 
 
 
 def main() -> None:
-    args = build_parser().parse_args()
+    parser = build_parser()
+    args = parser.parse_args()
+    if args.command == "bulk-sms":
+        bundled_node = Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe"
+        node = shutil.which("node") or (str(bundled_node) if bundled_node.is_file() else None)
+        if node is None:
+            parser.error("Node.js is required to build a bulk SMS workbook.")
+        builder = Path(__file__).resolve().parents[1] / "tools" / "fill_bulk_sms_from_active_groups.mjs"
+        mode = "template" if args.template_only else "filled"
+        command = [node, str(builder), str(args.dictionary), str(args.output), str(args.template), str(args.bonus),
+                   args.period_start, args.period_end, str(args.min_shifts), mode]
+        subprocess.run(command, check=True)
+        print(json.dumps({"ok": True, "output": str(args.output), "mode": mode}, ensure_ascii=False))
+        return
+    if args.command == "purge" and min(args.snapshots_days, args.history_days, args.audit_days) < 0:
+        parser.error("Retention days must be nonnegative.")
     db = Database(args.db)
-    db.init()
     try:
+        db.init()
         if args.command == "init-db":
             print(json.dumps({"ok": True, "db": str(args.db)}, ensure_ascii=False))
             return
@@ -87,14 +103,6 @@ def main() -> None:
         if args.command == "load-plan":
             count = load_plan_file(db, args.file, args.source)
             print(json.dumps({"ok": True, "rows_written": count, "file": str(args.file)}, ensure_ascii=False))
-            return
-        if args.command == "bulk-sms":
-            node = shutil.which("node") or str(Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe")
-            builder = Path(__file__).resolve().parents[1] / "tools" / "fill_bulk_sms_from_active_groups.mjs"
-            mode = "template" if args.template_only else "filled"
-            command = [node, str(builder), str(args.dictionary), str(args.output), str(args.template), str(args.bonus), args.period_start, args.period_end, str(args.min_shifts), mode]
-            subprocess.run(command, check=True)
-            print(json.dumps({"ok": True, "output": str(args.output), "mode": mode}, ensure_ascii=False))
             return
         if args.command == "purge":
             current = datetime.now(timezone.utc)
@@ -111,7 +119,7 @@ def main() -> None:
             params = {key: value for key, value in {"date_from": args.date_from, "date_to": args.date_to}.items() if value}
             params["dry_run"] = args.dry_run
             if args.plan_file:
-                load_plan_file(db, args.plan_file)
+                load_plan_file(db, args.plan_file, dry_run=args.dry_run)
             if args.source == "all":
                 result = sync_all(db, client, params, args.batch_id)
             else:

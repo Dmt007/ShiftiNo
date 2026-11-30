@@ -7,6 +7,8 @@ import hashlib
 import json
 import re
 import sys
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation
 from xml.etree import ElementTree
 from zipfile import ZipFile
 from contextlib import closing
@@ -22,6 +24,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from shiftino_platform.db import Database, dumps, now
+from shiftino_platform.keys import normalize_key_value, shift_core_key, shift_key
 from shiftino_platform.locations import known_location
 from shiftino_platform.report_dimensions import ATTENDANCE_OBSERVED_SQL, attendance_outcome, counts_as_booked
 
@@ -117,6 +120,29 @@ def workbook_exported_at(workbook_path: Path | BytesIO) -> str | None:
     return stamp.astimezone(timezone.utc).isoformat()
 
 
+def match_workbook_shift(db: Database, candidates: list[dict], workbook_id: str | None, address: str | None) -> dict | None:
+    live = [row for row in candidates if not row["source_shift_id"].startswith("excel-shift:")]
+    candidates = live or candidates
+    if len(candidates) <= 1:
+        return candidates[0] if candidates else None
+    if workbook_id:
+        matches = {row["source_shift_id"] for row in db.rows("""SELECT source_shift_id FROM shift_reservations
+            WHERE source_reservation_id=? OR workbook_reservation_id=?""", (workbook_id, workbook_id))}
+        exact = [row for row in candidates if row["source_shift_id"] in matches]
+        if exact:
+            candidates = exact
+    if address:
+        normalized_address = normalize_key_value(address)
+        same_address = [row for row in candidates if normalize_key_value(row["address"]) == normalized_address]
+        site = known_location(address)
+        same_site = [row for row in candidates if site and
+                     (known_location(row["location_name"]) or known_location(row["location_code"])) == site]
+        candidates = same_address or same_site or candidates
+    if len(candidates) == 1:
+        return candidates[0]
+    return None
+
+
 def import_shift_export(
     workbook_path: Path | BytesIO,
     db: Database,
@@ -137,15 +163,12 @@ def import_shift_export(
 
     stamp = now()
     exported_at = workbook_exported_at(workbook_path)
-    stats = {"rows": 0, "matched_shifts": 0, "unmatched_shifts": 0, "reservations": 0, "attendance": 0, "present": 0, "absent": 0, "pending": 0}
+    stats = {"rows": 0, "matched_shifts": 0, "unmatched_shifts": 0, "ambiguous_shifts": 0,
+             "reservations": 0, "attendance": 0, "present": 0, "absent": 0, "pending": 0}
     invalid_rows = 0
     unmatched: dict[str, dict[str, object]] = {}
-    cached_shifts: dict[tuple[str, str, str, str], str] = {}
-    for row in db.rows("""SELECT source_shift_id,task_name,title,start_at,end_at FROM shifts
-        ORDER BY source_shift_id LIKE 'excel-shift:%',id"""):
-        key = (text(row["task_name"]) or "", text(row["title"]) or "",
-               parse_datetime(row["start_at"]) or "", parse_datetime(row["end_at"]) or "")
-        cached_shifts.setdefault(key, row["source_shift_id"])
+    ambiguous: dict[tuple[str, str, str, str], dict] = {}
+    cached_shifts = defaultdict(list)
 
     status_column = index["وضعیت رزرو"]
     ordered_rows = sorted(
@@ -153,7 +176,16 @@ def import_shift_export(
         reverse=True,
     )
     booked_pairs: set[tuple[str, str]] = set()
-    with db.transaction():
+    with db.transaction(immediate=True):
+        for row in db.rows("""SELECT source_shift_id, task_name, title, start_at, end_at, location_name,
+            location_code, shift_key, shift_core_key,
+            CASE WHEN json_valid(source_payload)
+                THEN COALESCE(json_extract(source_payload,'$.location_address'),json_extract(source_payload,'$.address'))
+            END AS address
+            FROM shifts"""):
+            key = (text(row["task_name"]) or "", text(row["title"]) or "",
+                   parse_datetime(row["start_at"]) or "", parse_datetime(row["end_at"]) or "")
+            cached_shifts[key].append(row)
         for values in ordered_rows:
             if not values or all(value is None for value in values):
                 continue
@@ -173,31 +205,49 @@ def import_shift_export(
                 if text(get("شماره رزرو")) or text(get("وضعیت رزرو")):
                     invalid_rows += 1
                 continue
-            stats["rows"] += 1
-            shift_key = (task, title, start, end)
-            sid = cached_shifts.get(shift_key)
-            if sid:
+            workbook_id = text(get("شماره رزرو"))
+            address = text(get("آدرس"))
+            key = (task, title, start, end)
+            candidates = cached_shifts[key]
+            shift = match_workbook_shift(db, candidates, workbook_id, address)
+            if shift:
+                sid = shift["source_shift_id"]
                 stats["matched_shifts"] += 1
+            elif candidates:
+                stats["ambiguous_shifts"] += 1
+                ambiguous[key] = {"task": task, "title": title, "start": start, "end": end,
+                                  "candidate_count": len(candidates)}
+                continue
             else:
-                unmatched["|".join(shift_key)] = {"task": task, "title": title, "start": start, "end": end}
+                try:
+                    value = Decimal(text(get("ظرفیت کل")) or "0")
+                    if not value.is_finite() or not 0 <= value <= 2**63 - 1 or value != value.to_integral_value():
+                        raise ValueError
+                    capacity = int(value)
+                except (InvalidOperation, ValueError):
+                    invalid_rows += 1
+                    continue
+                unmatched["|".join(key)] = {"task": task, "title": title, "start": start, "end": end}
                 stats["unmatched_shifts"] += 1
-                sid = stable("excel-shift", list(shift_key))
-                cached_shifts[shift_key] = sid
-                capacity = int(float(text(get("ظرفیت کل")) or 0)) if "ظرفیت کل" in index else 0
+                sid = stable("excel-shift", list(key))
                 active = 1 if text(get("فعال")) in {"بله", "1", "true"} else 0
-                address = text(get("آدرس"))
                 location_name, location_code = known_location(address) or (address, None)
-                payload = {"source": "shift_export", "task": task, "title": title, "location": address}
+                shift = dict(source_shift_id=sid, address=address, location_name=location_name, location_code=location_code,
+                             shift_key=shift_key(title, start, end, address, task),
+                             shift_core_key=shift_core_key(title, start, end, task))
+                candidates.append(shift)
+                payload = {"source": "shift_export", "task": task, "title": title, "location": address, "address": address}
                 db.conn.execute(
                     """INSERT OR IGNORE INTO shifts(source_shift_id,task_name,title,start_at,end_at,total_capacity,
-                        booked_count,is_active,first_seen_at,last_seen_at,source_payload,location_name,location_code)
-                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (sid, task, title, start, end, capacity, 0, active, stamp, stamp, dumps(payload), location_name, location_code),
+                        booked_count,is_active,first_seen_at,last_seen_at,source_payload,location_name,location_code,shift_key,shift_core_key)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (sid, task, title, start, end, capacity, 0, active, stamp, stamp, dumps(payload), location_name,
+                     location_code, shift["shift_key"], shift["shift_core_key"]),
                 )
-            workbook_id = text(get("شماره رزرو"))
+            stats["rows"] += 1
             existing_user = db.conn.execute("""SELECT source_user_id FROM shift_reservations
-                WHERE source_shift_id=? AND workbook_reservation_id=? ORDER BY id LIMIT 1""",
-                (sid, workbook_id)).fetchone() if workbook_id else None
+                WHERE source_shift_id=? AND (workbook_reservation_id=? OR source_reservation_id=?) ORDER BY id LIMIT 1""",
+                (sid, workbook_id, workbook_id)).fetchone() if workbook_id else None
             if not existing_user and employee_value:
                 existing_user = db.conn.execute("SELECT source_user_id FROM users WHERE employee_code=? ORDER BY id LIMIT 1", (employee_value,)).fetchone()
             if not existing_user and mobile_value:
@@ -217,17 +267,19 @@ def import_shift_export(
                                      "row": dict(zip(headers, values))})
             saved_booking = db.conn.execute("""
                 INSERT INTO shift_reservations(source_reservation_id,workbook_reservation_id,source_shift_id,
-                    source_user_id,status,reserved_at,canceled_at,observed_at,source_payload)
-                VALUES(?,?,?,?,?,?,?,?,?)
+                    source_user_id,status,reserved_at,canceled_at,observed_at,source_payload,shift_key,shift_core_key)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(source_shift_id,source_user_id) DO UPDATE SET
                     source_reservation_id=excluded.source_reservation_id,
                     workbook_reservation_id=COALESCE(excluded.workbook_reservation_id,shift_reservations.workbook_reservation_id),
                     status=excluded.status,reserved_at=excluded.reserved_at,canceled_at=excluded.canceled_at,
-                    observed_at=excluded.observed_at,source_payload=excluded.source_payload
+                    observed_at=excluded.observed_at,source_payload=excluded.source_payload,
+                    shift_key=excluded.shift_key,shift_core_key=excluded.shift_core_key
                 WHERE json_extract(shift_reservations.source_payload,'$.reservation_exported_at') IS NULL
                    OR julianday(json_extract(shift_reservations.source_payload,'$.reservation_exported_at')) <= julianday(?)
                 """, (rid, workbook_id, sid, uid, normalized_reservation, text(get("تاریخ رزرو")),
-                      stamp if normalized_reservation == "canceled" else None, stamp, booking_payload, exported_at))
+                      stamp if normalized_reservation == "canceled" else None, stamp, booking_payload,
+                      shift["shift_key"], shift["shift_core_key"], exported_at))
             stats["reservations"] += saved_booking.rowcount
             attendance_raw = text(get("وضعیت حضور"))
             attendance = canonical_attendance(attendance_raw, start)
@@ -244,7 +296,17 @@ def import_shift_export(
                 # the authoritative current status.
                 db.conn.execute("DELETE FROM attendance_events WHERE source_user_id=? AND source_shift_id=?", (uid, sid))
                 eid = stable("attendance", [sid, uid, attendance_raw, text(get("ساعات حضور"))])
-                db.conn.execute("""INSERT INTO attendance_events(source_event_id,source_user_id,source_shift_id,event_type,event_at,status,observed_at,sync_run_id,source_payload) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source_event_id) DO UPDATE SET source_user_id=excluded.source_user_id,source_shift_id=excluded.source_shift_id,event_type=excluded.event_type,event_at=excluded.event_at,status=excluded.status,observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload""", (eid, uid, sid, "attendance_status", start, attendance, stamp, run_id, dumps({"attendance_status_raw": attendance_raw, "attendance_exported_at": exported_at, "hours_present": text(get("ساعات حضور")), "row": dict(zip(headers, values))})))
+                db.conn.execute("""INSERT INTO attendance_events(source_event_id,source_user_id,source_shift_id,event_type,
+                    event_at,status,observed_at,sync_run_id,source_payload,shift_key,shift_core_key)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_event_id) DO UPDATE SET
+                    source_user_id=excluded.source_user_id,source_shift_id=excluded.source_shift_id,
+                    event_type=excluded.event_type,event_at=excluded.event_at,status=excluded.status,
+                    observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id,
+                    source_payload=excluded.source_payload,shift_key=excluded.shift_key,shift_core_key=excluded.shift_core_key
+                    """, (eid, uid, sid, "attendance_status", start, attendance, stamp, run_id,
+                    dumps({"attendance_status_raw": attendance_raw, "attendance_exported_at": exported_at,
+                           "hours_present": text(get("ساعات حضور")), "row": dict(zip(headers, values))}),
+                    shift["shift_key"], shift["shift_core_key"]))
                 stats["attendance"] += 1
                 if not counts_as_booked(reservation_status):
                     continue
@@ -255,12 +317,17 @@ def import_shift_export(
                     stats["absent"] += 1
                 else:
                     stats["pending"] += 1
-        if not stats["rows"]:
-            raise ValueError("No usable reservation rows found in the selected date range.")
+        if ambiguous:
+            db.issue(run_id, "blocking", "EXCEL_SHIFT_AMBIGUOUS", "shift_export", None,
+                     {"count": stats["ambiguous_shifts"], "keys": list(ambiguous.values())[:50]})
         if unmatched:
             db.issue(run_id, "warning", "EXCEL_SHIFT_UNMATCHED", "shift_export", None, {"count": len(unmatched), "keys": list(unmatched.values())[:50]})
         if invalid_rows:
             db.issue(run_id, "warning", "EXCEL_ROWS_INVALID", "shift_export", None, {"count": invalid_rows})
+    if not stats["rows"]:
+        if ambiguous:
+            raise ValueError("No reservation rows could be matched unambiguously. See Data quality for the conflicting shifts.")
+        raise ValueError("No usable reservation rows found in the selected date range.")
     stats["invalid_rows"] = invalid_rows
     return {"observed_at": stamp, "stats": stats, "unmatched": list(unmatched.values())}
 

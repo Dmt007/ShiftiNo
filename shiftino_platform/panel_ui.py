@@ -122,6 +122,8 @@ STATUS = {
     "canceled": ("Canceled", "neutral"), "cancelled": ("Canceled", "neutral"),
     "reserved": ("Reserved", "info"), "confirmed": ("Confirmed", "good"), "completed": ("Completed", "good"),
     "To send": ("To send", "warn"), "Sent": ("Sent", "good"),
+    "Previously warned": ("Previously warned", "neutral"), "Duplicate recipient": ("Duplicate recipient", "neutral"),
+    "Test SMS": ("Test SMS", "info"), "Test number": ("Test number", "neutral"),
     "No shifts yet": ("No shifts yet", "neutral"), "Watching": ("Watching", "info"),
     "Threshold reached": ("Threshold reached", "warn"),
     "present": ("Present", "good"), "unresolved": ("Unresolved", "neutral"),

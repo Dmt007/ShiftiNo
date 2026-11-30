@@ -1,25 +1,24 @@
 from __future__ import annotations
 
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from .db import Database
-from .jobs import sync_all, sync_attendance, sync_reservations, sync_shifts, sync_user_groups
+from .jobs import sync_attendance, sync_reservations, sync_shifts, sync_user_groups
+from .report_dimensions import TEHRAN
 
 
-TEHRAN = ZoneInfo("Asia/Tehran")
 DEFAULT_INTERVALS = {
     "shifts": 15 * 60,
-    "attendance": 5 * 60,
-    "shift_reservations": 10 * 60,
     "user_groups": 30 * 60,
+    "shift_reservations": 10 * 60,
+    "attendance": 5 * 60,
 }
 
 
 def default_params(source: str, today: date | None = None) -> dict[str, Any]:
-    today = today or date.today()
+    today = today or datetime.now(TEHRAN).date()
     if source == "shifts":
         return {"date_from": (today - timedelta(days=7)).isoformat(), "date_to": (today + timedelta(days=14)).isoformat()}
     if source == "attendance":
@@ -54,12 +53,12 @@ def run_scheduler(
     if once:
         run_once(db, client, params)
         return
-    last_run: dict[str, float] = {key: 0.0 for key in DEFAULT_INTERVALS}
+    last_run: dict[str, float] = {}
     cycles = 0
     while max_cycles is None or cycles < max_cycles:
         now = time.monotonic()
         for source, interval in DEFAULT_INTERVALS.items():
-            if now - last_run[source] < interval:
+            if source in last_run and now - last_run[source] < interval:
                 continue
             source_params = {**default_params(source), **(params or {})}
             function = {
@@ -71,4 +70,5 @@ def run_scheduler(
             function(db, client, source_params)
             last_run[source] = time.monotonic()
         cycles += 1
-        time.sleep(max(1, sleep_seconds))
+        if max_cycles is None or cycles < max_cycles:
+            time.sleep(max(1, sleep_seconds))

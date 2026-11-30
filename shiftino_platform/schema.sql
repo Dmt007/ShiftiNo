@@ -237,6 +237,21 @@ CREATE TABLE IF NOT EXISTS warning_recipients (
   PRIMARY KEY(batch_id, mobile)
 );
 
+CREATE TABLE IF NOT EXISTS warning_dispatch_history (
+  batch_id INTEGER NOT NULL,
+  mobile TEXT NOT NULL,
+  source_user_id TEXT NOT NULL,
+  employee_code TEXT,
+  sent_at TEXT NOT NULL,
+  PRIMARY KEY(batch_id, mobile)
+);
+
+CREATE TABLE IF NOT EXISTS warning_test_contact (
+  id INTEGER PRIMARY KEY CHECK (id=1),
+  name TEXT NOT NULL,
+  mobile TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS sync_locks (

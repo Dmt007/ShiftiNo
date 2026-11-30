@@ -138,6 +138,49 @@ def warning_candidates(people: list[dict], settings: WarningSettings) -> tuple[l
     return recipients, len(skipped_ids)
 
 
+def warning_identity_keys(row: dict) -> set[tuple[str, str]]:
+    keys = {
+        "mobile": mobile_for_sms(row["mobile"]),
+        "source_user_id": row["source_user_id"].strip(),
+        "employee_code": (row["employee_code"] or "").strip().casefold(),
+    }
+    return {(kind, value) for kind, value in keys.items() if value}
+
+
+def warning_test_contact(db: Database) -> dict | None:
+    return next(iter(db.rows("SELECT name, mobile FROM warning_test_contact WHERE id=1")), None)
+
+
+def warning_test_row(contact: dict, batch: dict) -> dict:
+    return {
+        **contact, "period": batch["period"], "additional_absences": batch["additional_absences"],
+        "absence_count": 0, "status": "Test SMS",
+    }
+
+
+def warning_send_states(db: Database, rows: list[dict]) -> list[str]:
+    sent_keys = {key for row in db.rows("SELECT mobile, source_user_id, employee_code FROM warning_dispatch_history")
+                 for key in warning_identity_keys(row)}
+    contact = warning_test_contact(db)
+    test_mobile = ("mobile", contact["mobile"]) if contact else None
+    listed_keys: set[tuple[str, str]] = set()
+    states = []
+    for row in rows:
+        keys = warning_identity_keys(row)
+        if row.get("sent_at"):
+            states.append("Sent")
+        elif test_mobile in keys:
+            states.append("Test number")
+        elif keys & sent_keys:
+            states.append("Previously warned")
+        elif keys & listed_keys:
+            states.append("Duplicate recipient")
+        else:
+            states.append("To send")
+            listed_keys.update(keys)
+    return states
+
+
 def prepare_warning_batch(db: Database, settings: WarningSettings, people: list[dict]) -> int:
     batch_key = (settings.date_from, settings.date_to, settings.reservation_unit, settings.minimum_bookings,
                  settings.absence_threshold_bp, settings.additional_absences, settings.message_template, settings.period)
@@ -150,6 +193,12 @@ def prepare_warning_batch(db: Database, settings: WarningSettings, people: list[
         recipients, skipped = warning_candidates(people, settings)
         if not recipients:
             raise ValueError("No eligible recipients with a usable mobile number match these settings.")
+        states = warning_send_states(db, recipients)
+        recipients = [row for row, state in zip(recipients, states) if state == "To send"]
+        if not recipients:
+            if "Test number" in states:
+                raise ValueError("No staff recipients are eligible. The test number is added only to staff sends.")
+            raise ValueError("Everyone eligible for this warning list has already been warned.")
         batch = conn.execute("""INSERT INTO warning_batches
             (date_from, date_to, reservation_unit, minimum_bookings, absence_threshold_bp,
              additional_absences, message_template, period, excluded_count, created_at)
@@ -195,14 +244,16 @@ def delete_warning_batch(db: Database, batch_id: int) -> dict:
         return dict(batch)
 
 
-def warning_workbook(rows: list[dict]):
+def warning_workbook(rows: list[dict], test_contact: dict | None = None):
     workbook = load_workbook(WARNING_WORKBOOK, keep_links=False)
     sheet = workbook.active
     sheet.delete_rows(2, sheet.max_row - 1)
-    for row in rows:
+    export_rows = [*rows, warning_test_row(test_contact, rows[0])] if rows and test_contact else rows
+    for row_index, row in enumerate(export_rows, 2):
         values = warning_sms_values(row)
         sheet.append([values[key] for key in SMS_COLUMNS])
-        for cell in sheet[sheet.max_row]:
+        for column in range(1, len(SMS_COLUMNS) + 1):
+            cell = sheet.cell(row_index, column)
             if cell.data_type == "f":
                 cell.data_type = "s"
     return workbook
@@ -212,10 +263,10 @@ def update_warning_gender(db: Database, batch_id: int, mobile: str, gender: str)
     if gender not in SMS_NAME_TITLES and gender != "unknown":
         raise ValueError("Choose Male, Female, or Unknown.")
     with db.transaction(immediate=True) as conn:
-        updated = conn.execute("""UPDATE warning_recipients SET sms_gender=?
-            WHERE batch_id=? AND mobile=? AND sent_at IS NULL""", (gender, batch_id, mobile))
-        if not updated.rowcount:
+        if not any(row["mobile"] == mobile and row["status"] == "To send" for row in warning_recipients(db, batch_id)):
             raise ValueError("This recipient is no longer available for editing.")
+        conn.execute("UPDATE warning_recipients SET sms_gender=? WHERE batch_id=? AND mobile=?",
+                     (gender, batch_id, mobile))
 
 
 def record_warning_dispatch(db: Database, batch_id: int, mobiles: list[str], sent_value: str) -> int:
@@ -231,25 +282,36 @@ def record_warning_dispatch(db: Database, batch_id: int, mobiles: list[str], sen
         raise ValueError("Select at least one recipient whose SMS was sent.")
     local_time = sent_at.replace(tzinfo=None).isoformat(sep=" ", timespec="seconds")
     with db.transaction(immediate=True) as conn:
-        known_mobiles = {row[0] for row in conn.execute(
-            "SELECT mobile FROM warning_recipients WHERE batch_id=?", (batch_id,)
-        )}
-        if set(mobiles) - known_mobiles:
+        selected = set(mobiles)
+        rows = warning_recipients(db, batch_id)
+        if selected - {row["mobile"] for row in rows}:
             raise ValueError("One or more selected recipients do not belong to this batch.")
-        return conn.executemany("""UPDATE warning_recipients SET sent_at=?
+        selected_rows = [row for row in rows if row["mobile"] in selected]
+        sendable = [row for row in selected_rows if row["status"] == "To send"]
+        if not sendable and any(row["status"] != "Sent" for row in selected_rows):
+            if any(row["status"] == "Test number" for row in selected_rows):
+                raise ValueError("The test number is included in the Excel and is not recorded as a staff warning.")
+            raise ValueError("The selected recipients were previously warned or are duplicates.")
+        conn.executemany("""UPDATE warning_recipients SET sent_at=?
             WHERE batch_id=? AND mobile=? AND sent_at IS NULL""",
-            ((local_time, batch_id, mobile) for mobile in set(mobiles)),
-        ).rowcount
+            ((local_time, batch_id, row["mobile"]) for row in sendable))
+        conn.executemany("""INSERT INTO warning_dispatch_history
+            (batch_id, mobile, source_user_id, employee_code, sent_at) VALUES (?,?,?,?,?)""",
+            ((batch_id, row["mobile"], row["source_user_id"], row["employee_code"], local_time) for row in sendable))
+        return len(sendable)
 
 
 def warning_recipients(db: Database, batch_id: int) -> list[dict]:
-    return db.rows("""SELECT w.rowid AS recipient_id, w.mobile, w.name, w.employee_code, w.absence_count, w.sent_at,
+    rows = db.rows("""SELECT w.rowid AS recipient_id, w.mobile, w.name, w.source_user_id, w.employee_code, w.absence_count, w.sent_at,
         w.reserved_days, w.reserved_count, ROUND(100.0 * w.absence_count / w.reserved_count, 1) AS absence_rate,
         b.period, b.additional_absences, COALESCE(w.sms_gender, u.gender) AS gender
         FROM warning_recipients w
         JOIN warning_batches b ON b.id=w.batch_id
         LEFT JOIN users u ON u.source_user_id=w.source_user_id
         WHERE w.batch_id=? ORDER BY w.absence_count DESC, w.name, w.mobile""", (batch_id,))
+    for row, status in zip(rows, warning_send_states(db, rows)):
+        row["status"] = status
+    return rows
 
 
 WARNING_SHIFT_OUTCOMES_SQL = f"""WITH report_window AS (

@@ -7,6 +7,7 @@ import os
 import threading
 import time
 from datetime import datetime, timezone
+from hmac import compare_digest
 from openpyxl import Workbook
 from openpyxl.styles import Alignment
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,17 +27,28 @@ from .panel_sync import ATTENDANCE_WORKBOOK, LIVE_SOURCES, MAX_WORKBOOK_SIZE, SO
 from .report_dimensions import ATTENDANCE_JOIN_SQL, ATTENDANCE_OUTCOME_SQL, ATTENDANCE_RAW_SQL, BOOKING_KIND_SQL, REPORT_BOOKING_SQL, SHIFT_LOCATION_SQL, SHIFT_PERIOD_SQL, TEHRAN
 from .sources import CdpClient, SourceError
 from .sync_page import sync_page
-from .plans import load_plan_file
 from .warning_views import warning_page
 from .warnings import (
     LEGACY_SMS_MESSAGE, WARNING_EXPORT, WARNING_PATH, WARNING_TEMPLATE_EXPORT, prepare_warning_batch,
     delete_warning_batch, record_warning_dispatch, update_warning_gender, update_warning_message,
-    warning_follow_up, warning_recipients, warning_settings, warning_shift_history, warning_workbook,
+    warning_follow_up, warning_recipients, warning_settings, warning_shift_history, warning_test_contact, warning_workbook,
 )
 from .xlsx_export import write_sheet
 
 
 WORKBOOK_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+MAX_FORM_SIZE = 64 * 1024
+MAX_SQLITE_ID = 2**63 - 1
+
+
+def sqlite_id(value: str, message: str) -> int:
+    try:
+        identifier = int(value)
+    except ValueError:
+        raise ValueError(message) from None
+    if not 1 <= identifier <= MAX_SQLITE_ID:
+        raise ValueError(message)
+    return identifier
 
 SHIFT_PERFORMANCE_COLUMNS = {
     "work_date": "Date",
@@ -346,7 +358,14 @@ class Handler(BaseHTTPRequestHandler):
         if not expected:
             return True
         provided = self.headers.get("X-Admin-Token") or self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
-        return provided == expected
+        return compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+
+    def _same_origin_write(self) -> bool:
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return self.headers.get("Sec-Fetch-Site") not in {"cross-site", "same-site"}
+        host = self.headers.get("Host", "").lower()
+        return bool(host and origin.lower() in {f"http://{host}", f"https://{host}"})
 
     def send_body(self, body: str | bytes, status: int = 200, content_type: str = "text/html; charset=utf-8") -> None:
         if content_type.startswith("text/html") and isinstance(body, str):
@@ -358,7 +377,7 @@ class Handler(BaseHTTPRequestHandler):
         encoded = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(status)
         self.send_header("Content-Type", content_type)
-        if content_type.startswith(("text/html", "application/json")):
+        if not content_type.startswith("image/"):
             self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(encoded)))
         self.end_headers()
@@ -374,6 +393,7 @@ class Handler(BaseHTTPRequestHandler):
         self.db.audit("export_xlsx", self.client_address[0], self.path, details)
         self.send_response(200)
         self.send_header("Content-Type", WORKBOOK_CONTENT_TYPE)
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Disposition", f"attachment; filename={name}.xlsx")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
@@ -429,7 +449,7 @@ class Handler(BaseHTTPRequestHandler):
             GROUP BY b.id ORDER BY b.id DESC""")
         if fields.get("batch"):
             batch = next((item for item in batches if str(item["id"]) == fields["batch"]), None)
-            if batch is None:
+            if batch is None and not error:
                 error, status = "This warning batch was not found.", 404
         else:
             date_from, date_to = fields.get("date_from"), fields.get("date_to")
@@ -443,6 +463,7 @@ class Handler(BaseHTTPRequestHandler):
         rows = []
         monitored_recipient = None
         shift_history = []
+        test_contact = None
         if batch:
             if fields.get("view") == "monitor":
                 as_of = datetime.now(TEHRAN).isoformat(sep=" ", timespec="seconds")
@@ -471,54 +492,51 @@ class Handler(BaseHTTPRequestHandler):
                 rows.sort(key=lambda row: (row["absences_left"], -row["absent_after"], row["name"]))
             else:
                 rows = warning_recipients(self.db, batch["id"])
+                test_contact = warning_test_contact(self.db)
                 for row in rows:
-                    row["status"] = "Sent" if row["sent_at"] else "To send"
-                    if not row["sent_at"]:
+                    if row["status"] == "To send":
                         row["recipient"] = row["mobile"]
         return self.send_body(warning_page(fields, batches, batch, rows, error=error,
                                            recorded=fields.get("recorded", ""),
-                                           monitored_recipient=monitored_recipient, shift_history=shift_history), status)
+                                           monitored_recipient=monitored_recipient, shift_history=shift_history,
+                                           test_contact=test_contact), status)
 
     def post_warning_report(self) -> None:
         fields = {}
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 64 * 1024:
-                raise ValueError("Invalid warning form size.")
-            form = parse_qs(self.rfile.read(length).decode("utf-8"), keep_blank_values=True)
+            form = parse_qs(self.read_request_text(), keep_blank_values=True)
             fields = {key: values[0] for key, values in form.items()}
-            if fields.get("action") == "prepare":
+            action = fields.get("action")
+            if action in {"update_template", "update_gender", "delete", "record"}:
+                batch_id = sqlite_id(fields.get("batch", ""), "Choose a warning batch.")
+            if action == "prepare":
                 settings = warning_settings(fields)
                 people = people_performance_rows(self.db, settings.date_from, settings.date_to)
                 batch_id = prepare_warning_batch(self.db, settings, people)
                 self.db.audit("prepare_warning_batch", self.client_address[0], self.path, {"batch": batch_id})
                 target = with_query(WARNING_PATH, {"batch": batch_id})
-            elif fields.get("action") == "update_template":
-                batch_id = int(fields.get("batch", "0"))
+            elif action == "update_template":
                 update_warning_message(self.db, batch_id, fields)
                 self.db.audit("update_warning_template", self.client_address[0], self.path, {"batch": batch_id})
                 target = with_query(WARNING_PATH, {"batch": batch_id, "template_saved": "1"})
-            elif fields.get("action") == "update_gender":
-                batch_id = int(fields.get("batch", "0"))
+            elif action == "update_gender":
                 mobile, gender = fields.get("mobile", ""), fields.get("gender", "")
                 update_warning_gender(self.db, batch_id, mobile, gender)
                 self.db.audit("update_warning_gender", self.client_address[0], self.path,
                               {"batch": batch_id, "mobile": mobile, "gender": gender})
                 target = with_query(WARNING_PATH, {"batch": batch_id, "gender_saved": "1"}) + "#warning-recipients"
-            elif fields.get("action") == "delete":
-                batch_id = int(fields.get("batch", "0"))
+            elif action == "delete":
                 deleted = delete_warning_batch(self.db, batch_id)
                 self.db.audit("delete_warning_batch", self.client_address[0], self.path, deleted)
                 target = with_query(WARNING_PATH, {"deleted": "1"})
-            elif fields.get("action") == "record":
-                batch_id = int(fields.get("batch", "0"))
+            elif action == "record":
                 recorded = record_warning_dispatch(self.db, batch_id, form.get("recipient", []), fields.get("sent_at", ""))
                 self.db.audit("record_warning_sms_sent", self.client_address[0], self.path,
                               {"batch": batch_id, "recorded": recorded})
                 target = with_query(WARNING_PATH, {"batch": batch_id, "view": "monitor", "recorded": recorded})
             else:
                 raise ValueError("Unsupported warning action.")
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             return self.serve_warning_report(fields, error=str(exc), status=400)
         self.send_response(303)
         self.send_header("Location", target)
@@ -527,22 +545,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self._authorized():
             return self.send_json({"error": "unauthorized"}, 401)
-        if self.path == "/plans":
-            length = int(self.headers.get("Content-Length", "0"))
-            form = parse_qs(self.rfile.read(length).decode("utf-8"))
-            fields = {key: values[0] for key, values in form.items()}
+        if not self._same_origin_write():
+            return self.send_json({"error": "Submit changes from the Shiftino panel."}, 403)
+        parsed = urlparse(self.path)
+        if parsed.path == "/plans":
             try:
+                form = parse_qs(self.read_request_text())
+                fields = {key: values[0] for key, values in form.items()}
                 payload = plan_entry(
                     tuple(fields.get(key) for key in PLAN_DIMENSIONS),
                     fields.get(PLAN_VALUES[0]), fields.get(PLAN_VALUES[1], fields.get("plan_value")),
                 )
-            except ValueError as exc:
+            except (OSError, ValueError) as exc:
                 return self.send_body(str(exc), 400, "text/plain; charset=utf-8")
             self.db.upsert_plan(payload)
             self.db.audit("save_plan", self.client_address[0], self.path, payload)
             self.send_response(303); self.send_header("Location", "/plans"); self.end_headers(); return
 
-        parsed = urlparse(self.path)
         query = {key: values[0] for key, values in parse_qs(parsed.query).items()}
         if parsed.path == WARNING_PATH:
             return self.post_warning_report()
@@ -557,17 +576,24 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/sync":
             try:
                 payload = self.read_update_fields()
-            except ValueError as exc:
+            except (OSError, ValueError) as exc:
                 return self.send_json({"error": str(exc)}, 400)
             return self.start_source_update(payload.get("source", "all"), payload)
         return self.send_json({"error": "not_found"}, 404)
 
-    def read_update_fields(self, length: int | None = None) -> dict:
+    def read_request_text(self, length: int | None = None) -> str:
         if length is None:
             length = int(self.headers.get("Content-Length", "0"))
-        if not 0 <= length <= 64 * 1024:
-            raise ValueError("Update form is too large.")
-        raw = self.rfile.read(length).decode("utf-8")
+        if not 0 <= length <= MAX_FORM_SIZE:
+            raise ValueError("Invalid form size.")
+        self.connection.settimeout(30)
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise ValueError("The form data is incomplete.")
+        return raw.decode("utf-8")
+
+    def read_update_fields(self, length: int | None = None) -> dict:
+        raw = self.read_request_text(length)
         if self.headers.get_content_type() == "application/json" or raw.lstrip().startswith("{"):
             fields = json.loads(raw or "{}")
             if not isinstance(fields, dict):
@@ -646,9 +672,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.serve_warning_report({key: values[0] for key, values in query.items()})
         if path in (WARNING_EXPORT, WARNING_TEMPLATE_EXPORT):
             try:
-                batch_id = int(query.get("batch", [""])[0])
-            except ValueError:
-                return self.send_json({"error": "Choose a warning batch."}, 400)
+                batch_id = sqlite_id(query.get("batch", [""])[0], "Choose a warning batch.")
+            except ValueError as exc:
+                return self.send_json({"error": str(exc)}, 400)
             if path == WARNING_TEMPLATE_EXPORT:
                 rows = self.db.rows("SELECT message_template FROM warning_batches WHERE id=?", (batch_id,))
                 if not rows:
@@ -656,6 +682,7 @@ class Handler(BaseHTTPRequestHandler):
                 payload = (rows[0]["message_template"] or LEGACY_SMS_MESSAGE).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Disposition", f"attachment; filename=attendance-warning-template-{batch_id}.txt")
                 self.send_header("Content-Length", str(len(payload)))
                 self.end_headers()
@@ -663,11 +690,12 @@ class Handler(BaseHTTPRequestHandler):
             recipients = warning_recipients(self.db, batch_id)
             if not recipients:
                 return self.send_json({"error": "This warning batch was not found."}, 404)
-            rows = [row for row in recipients if not row["sent_at"]]
+            rows = [row for row in recipients if row["status"] == "To send"]
             if not rows:
-                return self.send_json({"error": "All SMS sends in this batch have been recorded."}, 409)
-            return self.send_workbook(warning_workbook(rows), f"attendance-warnings-{batch_id}",
-                                      {"batch": batch_id, "rows": len(rows)})
+                return self.send_json({"error": "No recipients in this list are eligible for another warning."}, 409)
+            test_contact = warning_test_contact(self.db)
+            return self.send_workbook(warning_workbook(rows, test_contact), f"attendance-warnings-{batch_id}",
+                                      {"batch": batch_id, "rows": len(rows), "test_sms": test_contact is not None})
         if path == "/performance":
             date_from = query.get("date_from", [""])[0]
             date_to = query.get("date_to", [""])[0]
@@ -766,16 +794,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ready": False, "message": str(exc)})
             return self.send_json({"ready": True, "message": "Shiftino is open in Chrome for live updates."})
         if path == "/api/sync/status":
-            run_id = query.get("id", [""])[0]
-            if run_id and not run_id.isdecimal():
-                return self.send_json({"error": "Invalid update ID."}, 400)
-            run = PanelSync(self.db).status(int(run_id) if run_id else None)
+            raw_id = query.get("id", [""])[0]
+            try:
+                run_id = sqlite_id(raw_id, "Invalid update ID.") if raw_id else None
+            except ValueError as exc:
+                return self.send_json({"error": str(exc)}, 400)
+            run = PanelSync(self.db).status(run_id)
             result = {"run": run}
             if run and run["finished_at"]:
                 result["last_data_update"] = last_data_update(self.db)
             return self.send_json(result, 404 if run_id and run is None else 200)
         if path == "/api/health":
-            return self.send_json({"ok": True, "metrics": dashboard(self.db)["metrics"], "latest_runs": dashboard(self.db)["runs"][:4]})
+            state = dashboard(self.db)
+            return self.send_json({"ok": True, "metrics": state["metrics"], "latest_runs": state["runs"][:4]})
         if path == "/api/shifts":
             conditions, args = [], []
             for key, column in (("date_from", "date(start_at) >= date(?)"), ("date_to", "date(start_at) <= date(?)")):

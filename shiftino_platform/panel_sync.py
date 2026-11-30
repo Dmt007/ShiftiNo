@@ -261,11 +261,13 @@ class PanelSync:
             db.finish_run(step_id, "failed", 0, 0, 0, str(exc), "WORKBOOK_IMPORT_FAILED")
             return
         message = None
-        if stats["unmatched_shifts"] or stats["invalid_rows"]:
+        if stats["unmatched_shifts"] or stats["invalid_rows"] or stats["ambiguous_shifts"]:
             message = (
                 f'{stats["unmatched_shifts"]} rows needed a workbook shift record. '
-                f'{stats["invalid_rows"]} invalid rows were skipped. See Quality issues for details.'
+                f'{stats["invalid_rows"]} invalid and {stats["ambiguous_shifts"]} ambiguous rows were skipped. '
+                'See Data quality for details.'
             )
         elif not stats["attendance"]:
             message = "Reservations were imported. The workbook has no attendance statuses in this range."
-        db.finish_run(step_id, "partial" if message else "succeeded", 1, stats["rows"], stats["reservations"], message)
+        attempted = stats["rows"] + stats["invalid_rows"] + stats["ambiguous_shifts"]
+        db.finish_run(step_id, "partial" if message else "succeeded", 1, attempted, stats["reservations"], message)
