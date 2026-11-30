@@ -10,15 +10,21 @@ from .warnings import (
 
 
 RECIPIENT_COLUMNS = {
-    "name": "Person", "employee_code": "Employee code", "mobile": "Mobile",
+    "name": "Person", "gender": "Gender", "employee_code": "Employee code", "mobile": "Mobile",
     "reserved_days": "Booked days", "reserved_count": "Booked shifts",
     "absence_count": "Absent shifts", "absence_rate": "Absent rate of booked",
     "status": "SMS",
 }
-FOLLOW_UP_COLUMNS = {
-    "sent_at": "Sent at (Tehran)", "booked_after": "Booked since send date",
-    "present_after": "Present since send date", "absent_after": "Absent since send date",
-    "unresolved_after": "Unresolved since send date", "follow_up": "Follow-up",
+GENDER_LABELS = {"male": "Male", "female": "Female", "unknown": "Unknown"}
+MONITOR_COLUMNS = {
+    "name": "Person", "employee_code": "Employee code", "sent_at": "Sent at (Tehran)",
+    "booked_after": "Booked shifts", "present_after": "Present", "absent_after": "Absent",
+    "unresolved_after": "Unresolved", "absences_left": "Absences left", "status": "Status",
+    "shifts": "Shift history",
+}
+SHIFT_HISTORY_COLUMNS = {
+    "start_at": "Start (Tehran)", "end_at": "End (Tehran)", "title": "Shift",
+    "location": "Location", "status": "Attendance",
 }
 
 STYLE = """
@@ -53,7 +59,22 @@ STYLE = """
 .warning-sample{min-width:0;margin:4px 0 0;padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere;
  background:var(--field);border:1px solid var(--field-border);border-radius:8px;font:inherit;line-height:1.7}
 .warning-submit{margin-bottom:12px}
-.warning-submit input[type=datetime-local]{width:190px}
+.warning-submit input[type=datetime-local]{width:220px}
+.warning-submit-actions{display:flex;flex-wrap:wrap;gap:8px}
+.warning-submit [hidden]{display:none}
+.warning-tabs{display:flex;gap:5px;border-bottom:1px solid var(--line);margin-bottom:15px}
+.warning-tabs a{padding:10px 11px;color:var(--sidebar-ink);text-decoration:none;font-size:13px;font-weight:650;border-bottom:2px solid transparent}
+.warning-tabs a:hover{color:var(--accent-text);background:var(--accent-tint)}
+.warning-tabs a[aria-current]{color:var(--accent-text);border-color:var(--accent)}
+.warning-monitor-filters{display:flex;flex-wrap:wrap;gap:6px}
+.warning-monitor-filters .button{min-height:32px;padding:3px 8px}
+.warning-monitor-filters a[aria-current]{background:var(--accent-tint);color:var(--accent-text);border-color:var(--accent)}
+.warning-shifts-link{color:var(--accent-text);text-underline-offset:3px}
+#monitored-shifts{margin-top:16px}
+.warning-gender{display:flex;align-items:center;gap:6px;margin:0}
+.warning-gender select,.warning-gender button{min-height:30px;padding:3px 7px;font-size:12px}
+.warning-gender select{min-width:86px;border:1px solid var(--field-border);border-radius:6px;color:var(--ink);background:var(--field)}
+.warning-gender button:disabled{visibility:hidden}
 .warning-rules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:0}
 .warning-rules > label,.warning-rules .date-picker-field label{min-width:0}
 .warning-rules .date-picker-field label{flex:1}
@@ -77,6 +98,8 @@ STYLE = """
  .warning-builder-actions .button{width:100%}
  .warning-rules .date-picker-field,.warning-rules label:has(input[type=date]),.warning-rules label:has(select){grid-column:1/-1}
  .warning-builder-section .warning-editor textarea{min-height:224px}
+ .warning-submit label{flex:1 1 100%}
+ .warning-submit input[type=datetime-local]{width:100%}
 }
 """
 
@@ -106,17 +129,39 @@ if (warningBuilder) {
 }
 const warningSelection = document.querySelector('input[data-select-all]');
 if (warningSelection) {
-    const people = [...warningSelection.form.querySelectorAll('input[name=recipient]')];
+    const people = [...warningSelection.form.elements].filter(field => field.name === "recipient");
     warningSelection.addEventListener('change', () => {
         warningSelection.indeterminate = false;
         for (const person of people) person.checked = warningSelection.checked;
     });
-    warningSelection.form.addEventListener('change', (event) => {
-        if (!people.includes(event.target)) return;
+    const syncSelection = () => {
         const selected = people.filter(person => person.checked).length;
         warningSelection.checked = selected === people.length;
         warningSelection.indeterminate = selected > 0 && selected < people.length;
+    };
+    for (const person of people) person.addEventListener('change', syncSelection);
+    syncSelection();
+}
+const useCurrentTime = document.querySelector('[data-warning-current-time]');
+if (useCurrentTime) {
+    const input = useCurrentTime.form.elements.sent_at;
+    const tehranTime = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Tehran", hourCycle: "h23", year: "numeric",
+        month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit"
     });
+    useCurrentTime.addEventListener('click', () => {
+        const time = Object.fromEntries(tehranTime.formatToParts().map(part => [part.type, part.value]));
+        input.value = `${time.year}-${time.month}-${time.day}T${time.hour}:${time.minute}:${time.second}`;
+    });
+    useCurrentTime.hidden = false;
+}
+for (const editor of document.querySelectorAll('.warning-gender')) {
+    const select = editor.elements.gender;
+    const save = editor.querySelector('button');
+    const initial = select.value;
+    const syncSave = () => { save.disabled = select.value === initial; };
+    select.addEventListener('change', syncSave);
+    syncSave();
 }
 const warningBatchSelect = document.querySelector('select[data-warning-batch]');
 const deleteBatchInput = document.querySelector('input[data-delete-batch]');
@@ -145,8 +190,75 @@ def criteria_label(batch: dict) -> str:
             f'above {batch["absence_threshold_bp"] / 100:g}% absent')
 
 
+def warning_gender_cell(row: dict, batch_id: int) -> str:
+    current = row["gender"] if row["gender"] in GENDER_LABELS else "unknown"
+    if row["sent_at"] is not None:
+        return GENDER_LABELS[current]
+    options = "".join(
+        f'<option value="{value}"{" selected" if current == value else ""}>{label}</option>'
+        for value, label in GENDER_LABELS.items()
+    )
+    name = escape(row["name"])
+    return f"""<form class="warning-gender" method="post" action="{WARNING_PATH}#warning-recipients">
+<input type="hidden" name="action" value="update_gender"><input type="hidden" name="batch" value="{batch_id}">
+<input type="hidden" name="mobile" value="{escape(row['mobile'])}">
+<select name="gender" aria-label="Gender for {name}">{options}</select>
+<button type="submit" aria-label="Save gender for {name}">Save</button></form>"""
+
+
+def warning_tabs(batch_id: int, monitoring: bool) -> str:
+    send_url = with_query(WARNING_PATH, {"batch": batch_id})
+    monitor_url = escape(with_query(WARNING_PATH, {"batch": batch_id, "view": "monitor"}))
+    current = ' aria-current="page"'
+    return (
+        '<nav class="warning-tabs" aria-label="Warning list">'
+        f'<a href="{send_url}"{"" if monitoring else current}>Send list</a>'
+        f'<a href="{monitor_url}"{current if monitoring else ""}>Monitoring</a></nav>'
+    )
+
+
+def warning_monitoring(batch: dict, rows: list[dict], fields: dict,
+                       recipient: dict | None, shifts: list[dict]) -> str:
+    reached = [row for row in rows if row["absences_left"] == 0]
+    threshold_only = fields.get("threshold") == "1"
+    summary = stats((
+        ("Monitored recipients", len(rows), "info"),
+        ("With absences", sum(row["absent_after"] > 0 for row in rows), "warn"),
+        ("Threshold reached", len(reached), "warn"),
+    ))
+    criteria = (f'<p class="overview-notes">Counts booked shifts that started at or after each send time, '
+                f'using synced Shiftino attendance. The threshold is {batch["additional_absences"]} absences.</p>')
+    query = {"batch": batch["id"], "view": "monitor"}
+    selected_query = {**query, "threshold": "1" if threshold_only else ""}
+    filters = '<nav class="warning-monitor-filters" aria-label="Filter monitored recipients">'
+    for label, value in (("All sent", ""), ("Threshold reached", "1")):
+        url = escape(with_query(WARNING_PATH, {**query, "threshold": value}))
+        current = ' aria-current="true"' if threshold_only == bool(value) else ""
+        filters += f'<a class="button" href="{url}"{current}>{label}</a>'
+    filters += "</nav>"
+
+    def history_link(row: dict) -> str:
+        url = escape(with_query(WARNING_PATH, {**selected_query, "recipient": row["recipient_id"]}))
+        name = escape(row["name"])
+        return f'<a class="warning-shifts-link" href="{url}#monitored-shifts" aria-label="View shifts for {name}">View shifts</a>'
+
+    empty = "No recipients have reached the absence threshold." if threshold_only else (
+        "Record an SMS send in the Send list to start monitoring."
+    )
+    listing = table("Monitored recipients", reached if threshold_only else rows, MONITOR_COLUMNS,
+                    actions=filters if rows else "", empty=empty, render_cells={"shifts": history_link})
+    if recipient:
+        shift_table = table(f'Shifts since sending to {recipient["name"]}', shifts, SHIFT_HISTORY_COLUMNS,
+                            actions=link(with_query(WARNING_PATH, selected_query), "Close history"),
+                            empty="No booked shifts since this send are in the synced data yet.")
+        listing += f'<div id="monitored-shifts">{shift_table}</div>'
+    return summary + criteria + listing
+
+
 def warning_page(fields: dict, batches: list[dict], batch: dict | None, rows: list[dict],
-                 *, error: str = "", recorded: str = "") -> str:
+                 *, error: str = "", recorded: str = "", monitored_recipient: dict | None = None,
+                 shift_history: list[dict] | None = None) -> str:
+    monitoring = fields.get("view") == "monitor"
     saved_settings = batch or {}
     natural_unit = saved_settings.get("reservation_unit", "days")
     minimum = saved_settings.get("minimum_bookings", DEFAULT_MINIMUM_BOOKINGS)
@@ -210,8 +322,10 @@ def warning_page(fields: dict, batches: list[dict], batch: dict | None, rows: li
                      f'n={item["additional_absences"]}')
             options.append(f'<option value="{item["id"]}"{selected}>{escape(label)}</option>')
         selected_batch = str(batch["id"]) if batch else str(batches[0]["id"])
+        view_field = '<input type="hidden" name="view" value="monitor">' if monitoring else ""
         history = (f'<div class="panel warning-history-wrap">'
                    f'<form id="warning-open" class="filters warning-history" method="get" action="{WARNING_PATH}">'
+                   f'{view_field}'
                    '<label>Saved batches<select name="batch" data-warning-batch form="warning-open">'
                    + "".join(options) + '</select></label><button class="button">Open batch</button></form>'
                    f'<form class="warning-delete" method="post" action="{WARNING_PATH}" '
@@ -220,32 +334,46 @@ def warning_page(fields: dict, batches: list[dict], batch: dict | None, rows: li
                    f'<input type="hidden" name="batch" data-delete-batch value="{escape(selected_batch)}">'
                    '<button class="button" type="submit">Delete list</button></form></div>')
 
-    notice = f'<p class="overview-notes" role="alert">{escape(error)}</p>' if error else ""
+    gender_error = bool(batch and error and fields.get("action") == "update_gender")
+    notice = f'<p class="overview-notes" role="alert">{escape(error)}</p>' if error and not gender_error else ""
     if recorded.isdigit():
         notice += f'<p class="overview-notes" role="status">Recorded {int(recorded):,} SMS sends.</p>'
     if fields.get("template_saved") == "1":
         notice += '<p class="overview-notes" role="status">SMS template saved.</p>'
     if fields.get("deleted") == "1":
         notice += '<p class="overview-notes" role="status">Warning list deleted.</p>'
+    if monitoring and batch:
+        content = notice + history + warning_tabs(batch["id"], monitoring)
+        content += warning_monitoring(batch, rows, fields, monitored_recipient, shift_history or [])
+        sync_url = "/sync"
+        if rows:
+            first_send = min(row["sent_at"][:10] for row in rows)
+            today = datetime.now(TEHRAN).date().isoformat()
+            sync_url = with_query(sync_url, {"date_from": first_send, "date_to": today})
+        return layout(WARNING_PATH, "Attendance warnings", "", content, actions=link(sync_url, "Update data"),
+                      style=STYLE, script=SCRIPT)
+
     content = notice + form + history
     actions = ""
     if batch:
+        content += warning_tabs(batch["id"], monitoring)
         unsent = sum(row["sent_at"] is None for row in rows)
         sent = len(rows) - unsent
-        reached = sum(row.get("follow_up") == "Threshold reached" for row in rows)
-        cards = stats((("To send", unsent, "warn"), ("Sent", sent, "good"),
-                       ("Reached threshold", reached, "warn")))
-        batch_note = (
-            f'<p class="overview-notes">{batch["date_from"]} to {batch["date_to"]} · {criteria_label(batch)}.</p>'
-            f'<p class="overview-notes">Follow-up includes the Tehran calendar date of each send. '
-            f'{batch["additional_absences"]} absences since that date trigger a follow-up flag.</p>'
-        )
+        cards = stats((("To send", unsent, "warn"), ("Sent", sent, "good")))
+        batch_note = f'<p class="overview-notes">{batch["date_from"]} to {batch["date_to"]} · {criteria_label(batch)}.</p>'
         if batch["excluded_count"]:
             batch_note += (f'<p class="overview-notes">{batch["excluded_count"]} user records were skipped '
                            'because their name or mobile number was missing, invalid, or conflicting.</p>')
-        columns = {**RECIPIENT_COLUMNS, **FOLLOW_UP_COLUMNS} if sent else RECIPIENT_COLUMNS
+        columns = {**RECIPIENT_COLUMNS, "sent_at": "Sent at (Tehran)"} if sent else RECIPIENT_COLUMNS
         listing = table("Warning recipients", rows, columns, rates=("absence_rate",),
-                        selection="recipient" if unsent else "")
+                        selection="recipient" if unsent else "", selection_form="warning-dispatch",
+                        render_cells={"gender": lambda row: warning_gender_cell(row, batch["id"])})
+        gender_notice = ""
+        if gender_error:
+            gender_notice = f'<p class="overview-notes" role="alert">{escape(error)}</p>'
+        elif fields.get("gender_saved") == "1":
+            gender_notice = '<p class="overview-notes" role="status">Gender saved for this warning list.</p>'
+        listing = f'<div id="warning-recipients">{gender_notice}{listing}</div>'
         template = batch["message_template"] or LEGACY_SMS_MESSAGE
         template_url = with_query(WARNING_TEMPLATE_EXPORT, {"batch": batch["id"]})
         preview = f'<div>Example SMS<pre class="warning-sample" dir="auto">{escape(render_warning_message(template, rows[0]))}</pre></div>'
@@ -271,14 +399,16 @@ def warning_page(fields: dict, batches: list[dict], batch: dict | None, rows: li
                     '<button class="button" type="submit">Delete list</button></form>')
         if unsent:
             actions = link(with_query(WARNING_EXPORT, {"batch": batch["id"]}), "Download SMS Excel", primary=True) + actions
-            local_now = datetime.now(TEHRAN).strftime("%Y-%m-%dT%H:%M")
-            sent_value = field("sent_at", local_now)
-            listing = f"""<form class="warning-form" method="post" action="{WARNING_PATH}">
+            sent_value = field("sent_at")
+            listing = f"""<form id="warning-dispatch" class="warning-form" method="post" action="{WARNING_PATH}">
 <input type="hidden" name="action" value="record"><input type="hidden" name="batch" value="{batch['id']}">
 <div class="panel filters warning-submit">
-<label>Actual send time (Tehran)<input name="sent_at" type="datetime-local" value="{sent_value}" required></label>
+<label>Actual send time (Tehran)<input name="sent_at" type="datetime-local" step="1" value="{sent_value}" required></label>
+<div class="warning-submit-actions">
+<button type="button" data-warning-current-time hidden>Use current time</button>
 <button class="button">Record selected as sent</button>
-</div>{listing}</form>"""
+</div>
+</div></form>{listing}"""
         content += cards + batch_note + message_section + listing
     return layout(WARNING_PATH, "Attendance warnings",
                   "Prepare an SMS list, record who was sent a warning, and track attendance after sending.",

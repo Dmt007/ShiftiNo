@@ -232,6 +232,7 @@ CREATE TABLE IF NOT EXISTS warning_recipients (
   absence_count INTEGER NOT NULL CHECK (absence_count > 0),
   reserved_days INTEGER,
   reserved_count INTEGER,
+  sms_gender TEXT CHECK (sms_gender IN ('male', 'female', 'unknown')),
   sent_at TEXT,
   PRIMARY KEY(batch_id, mobile)
 );

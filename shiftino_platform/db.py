@@ -9,9 +9,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from .keys import shift_core_key, shift_key
+from .keys import mobile_for_sms, shift_core_key, shift_key
 from .locations import known_location, report_location
-from .report_dimensions import attendance_outcome, booking_kind
+from .report_dimensions import attendance_outcome, booking_kind, tehran_wall_time
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB = ROOT / "data" / "shiftino.db"
@@ -41,6 +41,8 @@ class Database:
         self.conn.create_function("report_location", 2, report_location, deterministic=True)
         self.conn.create_function("report_booking_kind", 1, booking_kind, deterministic=True)
         self.conn.create_function("report_attendance_outcome", 5, attendance_outcome, deterministic=True)
+        self.conn.create_function("report_tehran_wall_time", 1, tehran_wall_time, deterministic=True)
+        self.conn.create_function("report_mobile_for_sms", 1, mobile_for_sms, deterministic=True)
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.execute("PRAGMA journal_mode = WAL")
         self.conn.execute("PRAGMA cache_size = -65536")
@@ -127,6 +129,7 @@ class Database:
             "warning_recipients": {
                 "reserved_days": "INTEGER",
                 "reserved_count": "INTEGER",
+                "sms_gender": "TEXT CHECK (sms_gender IN ('male', 'female', 'unknown'))",
             },
         }
         for table, columns in migrations.items():

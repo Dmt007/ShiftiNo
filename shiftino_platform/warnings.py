@@ -12,9 +12,10 @@ from string import Formatter
 from openpyxl import load_workbook
 
 from .db import Database, now
+from .keys import mobile_for_sms
 from .panel_sync import validate_range
 from .report_dimensions import (
-    ATTENDANCE_JOIN_SQL, ATTENDANCE_OUTCOME_SQL, BOOKING_KIND_SQL, REPORT_BOOKING_SQL, TEHRAN,
+    ATTENDANCE_JOIN_SQL, BOOKING_KIND_SQL, REPORT_BOOKING_SQL, SHIFT_LOCATION_SQL, TEHRAN, attendance_outcome_sql,
 )
 
 
@@ -53,15 +54,6 @@ class WarningSettings:
     additional_absences: int
     message_template: str
     period: str
-
-
-def mobile_for_sms(value: str | None) -> str | None:
-    mobile = re.sub(r"[\s()-]", "", (value or "").translate(ASCII_DIGITS))
-    if mobile.startswith(("+98", "0098")):
-        mobile = "0" + mobile.partition("98")[2]
-    elif re.fullmatch(r"9[0-9]{9}", mobile):
-        mobile = "0" + mobile
-    return mobile if re.fullmatch(r"09[0-9]{9}", mobile) else None
 
 
 def warning_message(fields: dict, date_from: str, date_to: str) -> tuple[str, str]:
@@ -216,9 +208,21 @@ def warning_workbook(rows: list[dict]):
     return workbook
 
 
+def update_warning_gender(db: Database, batch_id: int, mobile: str, gender: str) -> None:
+    if gender not in SMS_NAME_TITLES and gender != "unknown":
+        raise ValueError("Choose Male, Female, or Unknown.")
+    with db.transaction(immediate=True) as conn:
+        updated = conn.execute("""UPDATE warning_recipients SET sms_gender=?
+            WHERE batch_id=? AND mobile=? AND sent_at IS NULL""", (gender, batch_id, mobile))
+        if not updated.rowcount:
+            raise ValueError("This recipient is no longer available for editing.")
+
+
 def record_warning_dispatch(db: Database, batch_id: int, mobiles: list[str], sent_value: str) -> int:
     try:
-        sent_at = datetime.strptime(sent_value, "%Y-%m-%dT%H:%M").replace(tzinfo=TEHRAN)
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?", sent_value):
+            raise ValueError
+        sent_at = datetime.fromisoformat(sent_value).replace(tzinfo=TEHRAN)
     except (TypeError, ValueError):
         raise ValueError("Enter the actual SMS send date and time.") from None
     if sent_at > datetime.now(TEHRAN):
@@ -226,7 +230,7 @@ def record_warning_dispatch(db: Database, batch_id: int, mobiles: list[str], sen
     if not mobiles:
         raise ValueError("Select at least one recipient whose SMS was sent.")
     local_time = sent_at.replace(tzinfo=None).isoformat(sep=" ", timespec="seconds")
-    with db.transaction() as conn:
+    with db.transaction(immediate=True) as conn:
         known_mobiles = {row[0] for row in conn.execute(
             "SELECT mobile FROM warning_recipients WHERE batch_id=?", (batch_id,)
         )}
@@ -239,35 +243,59 @@ def record_warning_dispatch(db: Database, batch_id: int, mobiles: list[str], sen
 
 
 def warning_recipients(db: Database, batch_id: int) -> list[dict]:
-    return db.rows("""SELECT w.mobile, w.name, w.employee_code, w.absence_count, w.sent_at,
+    return db.rows("""SELECT w.rowid AS recipient_id, w.mobile, w.name, w.employee_code, w.absence_count, w.sent_at,
         w.reserved_days, w.reserved_count, ROUND(100.0 * w.absence_count / w.reserved_count, 1) AS absence_rate,
-        b.period, b.additional_absences, u.gender
+        b.period, b.additional_absences, COALESCE(w.sms_gender, u.gender) AS gender
         FROM warning_recipients w
         JOIN warning_batches b ON b.id=w.batch_id
         LEFT JOIN users u ON u.source_user_id=w.source_user_id
         WHERE w.batch_id=? ORDER BY w.absence_count DESC, w.name, w.mobile""", (batch_id,))
 
 
-def warning_follow_up(db: Database, batch_id: int) -> dict[str, dict]:
-    rows = db.rows(f"""WITH results AS (
-        SELECT w.mobile, s.source_shift_id, {ATTENDANCE_OUTCOME_SQL} AS outcome
-        FROM warning_recipients w
-        JOIN users u ON u.source_user_id=w.source_user_id
-            OR (u.employee_code=w.employee_code AND u.mobile=w.mobile AND w.employee_code<>'')
-        JOIN shift_reservations r ON r.source_user_id=u.source_user_id
+WARNING_SHIFT_OUTCOMES_SQL = f"""WITH report_window AS (
+        SELECT ? AS batch_id, ? AS recipient_id, report_tehran_wall_time(?) AS as_of
+    ), monitored AS (
+        SELECT w.mobile, w.source_user_id, w.employee_code, report_tehran_wall_time(w.sent_at) AS sent_at
+        FROM warning_recipients w CROSS JOIN report_window bounds
+        WHERE w.batch_id=bounds.batch_id AND w.sent_at IS NOT NULL
+          AND (bounds.recipient_id IS NULL OR w.rowid=bounds.recipient_id)
+    ), recipient_users AS (
+        SELECT mobile, sent_at, source_user_id FROM monitored
+        UNION ALL
+        SELECT w.mobile, w.sent_at, u.source_user_id
+        FROM monitored w JOIN users u ON u.employee_code=w.employee_code AND u.source_user_id<>w.source_user_id
+          AND report_mobile_for_sms(u.mobile)=w.mobile
+        WHERE w.employee_code<>''
+    ), results AS (
+        SELECT w.mobile, s.source_shift_id, report_tehran_wall_time(s.start_at) AS start_at,
+               report_tehran_wall_time(s.end_at) AS end_at, s.title,
+               {SHIFT_LOCATION_SQL} AS location, {attendance_outcome_sql("bounds.as_of")} AS outcome
+        FROM recipient_users w
+        JOIN shift_reservations r ON r.source_user_id=w.source_user_id
         JOIN shifts s ON s.source_shift_id=r.source_shift_id
+        CROSS JOIN report_window bounds
         {ATTENDANCE_JOIN_SQL}
-        WHERE w.batch_id=? AND w.sent_at IS NOT NULL AND s.canceled_at IS NULL
-          AND s.start_at>=date(w.sent_at) AND s.start_at<=?
+        WHERE s.canceled_at IS NULL
+          AND report_tehran_wall_time(s.start_at) BETWEEN w.sent_at AND bounds.as_of
           AND {BOOKING_KIND_SQL}='booked' AND {REPORT_BOOKING_SQL}
     ), shifts_by_person AS (
-        SELECT mobile, source_shift_id, MAX(outcome IS 'present') AS present,
-               MAX(outcome IS 'absent') AS absent
+        SELECT mobile, source_shift_id, start_at, end_at, title, location,
+               CASE WHEN MAX(outcome IS 'present') THEN 'present'
+                    WHEN MAX(outcome IS 'absent') THEN 'absent' ELSE 'unresolved' END AS status
         FROM results GROUP BY mobile, source_shift_id
-    )
-    SELECT mobile, COUNT(*) AS booked_after, SUM(present) AS present_after,
-           SUM(present=0 AND absent=1) AS absent_after,
-           SUM(present=0 AND absent=0) AS unresolved_after
-    FROM shifts_by_person GROUP BY mobile""",
-    (batch_id, datetime.now(TEHRAN).strftime("%Y-%m-%d %H:%M:%S")))
+    )"""
+
+
+def warning_follow_up(db: Database, batch_id: int, as_of: str | None = None) -> dict[str, dict]:
+    as_of = as_of or datetime.now(TEHRAN).isoformat(sep=" ", timespec="seconds")
+    rows = db.rows(WARNING_SHIFT_OUTCOMES_SQL + """
+        SELECT mobile, COUNT(*) AS booked_after, SUM(status='present') AS present_after,
+               SUM(status='absent') AS absent_after, SUM(status='unresolved') AS unresolved_after
+        FROM shifts_by_person GROUP BY mobile""", (batch_id, None, as_of))
     return {row.pop("mobile"): row for row in rows}
+
+
+def warning_shift_history(db: Database, batch_id: int, recipient_id: int, as_of: str) -> list[dict]:
+    return db.rows(WARNING_SHIFT_OUTCOMES_SQL + """
+        SELECT start_at, end_at, title, location, status FROM shifts_by_person
+        ORDER BY start_at DESC, source_shift_id""", (batch_id, recipient_id, as_of))

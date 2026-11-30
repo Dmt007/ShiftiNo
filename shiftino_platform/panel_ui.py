@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from html import escape
 from urllib.parse import urlencode
 
@@ -123,6 +124,7 @@ STATUS = {
     "To send": ("To send", "warn"), "Sent": ("Sent", "good"),
     "No shifts yet": ("No shifts yet", "neutral"), "Watching": ("Watching", "info"),
     "Threshold reached": ("Threshold reached", "warn"),
+    "present": ("Present", "good"), "unresolved": ("Unresolved", "neutral"),
     "Target booked": ("Target booked", "good"), "No shift listed": ("No shift listed", "bad"),
     "Insufficient open slots": ("Insufficient open slots", "warn"), "Recruit for open slots": ("Recruit for open slots", "info"),
     "Capacity opened": ("Capacity opened", "good"), "Open more capacity": ("Open more capacity", "warn"),
@@ -169,8 +171,12 @@ def table(
     empty: str = "No records found.",
     show_heading: bool = True,
     selection: str = "",
+    selection_form: str = "",
+    render_cells: dict[str, Callable[[dict], str]] | None = None,
 ) -> str:
     numeric = {key for key in columns if key in rates or (rows and isinstance(rows[0].get(key), (int, float)) and key != "is_active")}
+    form_attr = f' form="{escape(selection_form)}"' if selection_form else ""
+    renderers = render_cells or {}
     cells = []
     for row in rows:
         checkbox = ""
@@ -178,19 +184,23 @@ def table(
             value = row.get(selection)
             control = (
                 f'<input type="checkbox" name="{escape(selection)}" value="{escape(str(value))}" '
-                f'aria-label="{escape(str(row.get("name", value)))}">' if value else ""
+                f'aria-label="{escape(str(row.get("name", value)))}"{form_attr}>' if value else ""
             )
             checkbox = f'<td class="selection">{control}</td>'
-        cells.append("<tr>" + checkbox + "".join(
-            f'<td class="{"number" if key in numeric else "text"}{" task-name" if key == "task_name" else ""}">'
-            f'{_cell(key, row.get(key), rates)}</td>' for key in columns
-        ) + "</tr>")
+        row_cells = []
+        for key in columns:
+            value = renderers[key](row) if key in renderers else _cell(key, row.get(key), rates)
+            kind = "number" if key in numeric else "text"
+            extra = " task-name" if key == "task_name" else ""
+            row_cells.append(f'<td class="{kind}{extra}">{value}</td>')
+        cells.append("<tr>" + checkbox + "".join(row_cells) + "</tr>")
     head = "".join(
         f'<th scope="col" class="{"number" if key in numeric else "text"}">{escape(title)}</th>'
         for key, title in columns.items()
     )
     if selection:
-        head = '<th scope="col" class="selection"><input type="checkbox" data-select-all aria-label="Select all unsent recipients"></th>' + head
+        head = ('<th scope="col" class="selection"><input type="checkbox" data-select-all '
+                f'aria-label="Select all unsent recipients"{form_attr}></th>') + head
     body = "".join(cells) or f'<tr><td colspan="{len(columns) + bool(selection)}" class="empty">{escape(empty)}</td></tr>'
     heading = f'<header class="section-heading"><h2>{escape(label)}</h2>{actions}</header>' if show_heading else ""
     return (

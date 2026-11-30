@@ -23,15 +23,15 @@ from .panel_ui import DATA_UPDATE_SLOT, LOGO_URL, PAGE_SIZE, data_update_badge, 
 from .panel_views import PLAN_COLUMNS, overview, plans, report, user_group_filter
 from .plans import PLAN_DIMENSIONS, PLAN_VALUES, plan_entry, plan_key, plan_targets
 from .panel_sync import ATTENDANCE_WORKBOOK, LIVE_SOURCES, MAX_WORKBOOK_SIZE, SOURCES, PanelSync, UpdateInProgress, default_range, recover_interrupted_runs, validate_range
-from .report_dimensions import ATTENDANCE_JOIN_SQL, ATTENDANCE_OUTCOME_SQL, ATTENDANCE_RAW_SQL, BOOKING_KIND_SQL, REPORT_BOOKING_SQL, SHIFT_LOCATION_SQL, SHIFT_PERIOD_SQL
+from .report_dimensions import ATTENDANCE_JOIN_SQL, ATTENDANCE_OUTCOME_SQL, ATTENDANCE_RAW_SQL, BOOKING_KIND_SQL, REPORT_BOOKING_SQL, SHIFT_LOCATION_SQL, SHIFT_PERIOD_SQL, TEHRAN
 from .sources import CdpClient, SourceError
 from .sync_page import sync_page
 from .plans import load_plan_file
 from .warning_views import warning_page
 from .warnings import (
     LEGACY_SMS_MESSAGE, WARNING_EXPORT, WARNING_PATH, WARNING_TEMPLATE_EXPORT, prepare_warning_batch,
-    delete_warning_batch, record_warning_dispatch, update_warning_message, warning_follow_up, warning_recipients,
-    warning_settings, warning_workbook,
+    delete_warning_batch, record_warning_dispatch, update_warning_gender, update_warning_message,
+    warning_follow_up, warning_recipients, warning_settings, warning_shift_history, warning_workbook,
 )
 from .xlsx_export import write_sheet
 
@@ -441,23 +441,43 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 batch = batches[0] if batches else None
         rows = []
+        monitored_recipient = None
+        shift_history = []
         if batch:
-            rows = warning_recipients(self.db, batch["id"])
-            follow_up = warning_follow_up(self.db, batch["id"]) if any(row["sent_at"] for row in rows) else {}
-            for row in rows:
-                row["status"] = "Sent" if row["sent_at"] else "To send"
-                if row["sent_at"]:
+            if fields.get("view") == "monitor":
+                as_of = datetime.now(TEHRAN).isoformat(sep=" ", timespec="seconds")
+                with self.db.transaction():
+                    rows = [row for row in warning_recipients(self.db, batch["id"]) if row["sent_at"]]
+                    follow_up = warning_follow_up(self.db, batch["id"], as_of) if rows else {}
+                    if fields.get("recipient"):
+                        monitored_recipient = next(
+                            (row for row in rows if str(row["recipient_id"]) == fields["recipient"]), None,
+                        )
+                        if monitored_recipient is None:
+                            error, status = "This recipient is not being monitored in this warning list.", 404
+                        else:
+                            shift_history = warning_shift_history(
+                                self.db, batch["id"], monitored_recipient["recipient_id"], as_of,
+                            )
+                for row in rows:
                     counts = follow_up.get(row["mobile"], {})
                     for key in ("booked_after", "present_after", "absent_after", "unresolved_after"):
                         row[key] = counts.get(key, 0)
-                    if row["absent_after"] >= row["additional_absences"]:
-                        row["follow_up"] = "Threshold reached"
+                    row["absences_left"] = max(0, row["additional_absences"] - row["absent_after"])
+                    if not row["absences_left"]:
+                        row["status"] = "Threshold reached"
                     else:
-                        row["follow_up"] = "Watching" if row["booked_after"] else "No shifts yet"
-                else:
-                    row["recipient"] = row["mobile"]
+                        row["status"] = "Watching" if row["booked_after"] else "No shifts yet"
+                rows.sort(key=lambda row: (row["absences_left"], -row["absent_after"], row["name"]))
+            else:
+                rows = warning_recipients(self.db, batch["id"])
+                for row in rows:
+                    row["status"] = "Sent" if row["sent_at"] else "To send"
+                    if not row["sent_at"]:
+                        row["recipient"] = row["mobile"]
         return self.send_body(warning_page(fields, batches, batch, rows, error=error,
-                                           recorded=fields.get("recorded", "")), status)
+                                           recorded=fields.get("recorded", ""),
+                                           monitored_recipient=monitored_recipient, shift_history=shift_history), status)
 
     def post_warning_report(self) -> None:
         fields = {}
@@ -478,6 +498,13 @@ class Handler(BaseHTTPRequestHandler):
                 update_warning_message(self.db, batch_id, fields)
                 self.db.audit("update_warning_template", self.client_address[0], self.path, {"batch": batch_id})
                 target = with_query(WARNING_PATH, {"batch": batch_id, "template_saved": "1"})
+            elif fields.get("action") == "update_gender":
+                batch_id = int(fields.get("batch", "0"))
+                mobile, gender = fields.get("mobile", ""), fields.get("gender", "")
+                update_warning_gender(self.db, batch_id, mobile, gender)
+                self.db.audit("update_warning_gender", self.client_address[0], self.path,
+                              {"batch": batch_id, "mobile": mobile, "gender": gender})
+                target = with_query(WARNING_PATH, {"batch": batch_id, "gender_saved": "1"}) + "#warning-recipients"
             elif fields.get("action") == "delete":
                 batch_id = int(fields.get("batch", "0"))
                 deleted = delete_warning_batch(self.db, batch_id)
@@ -488,7 +515,7 @@ class Handler(BaseHTTPRequestHandler):
                 recorded = record_warning_dispatch(self.db, batch_id, form.get("recipient", []), fields.get("sent_at", ""))
                 self.db.audit("record_warning_sms_sent", self.client_address[0], self.path,
                               {"batch": batch_id, "recorded": recorded})
-                target = with_query(WARNING_PATH, {"batch": batch_id, "recorded": recorded})
+                target = with_query(WARNING_PATH, {"batch": batch_id, "view": "monitor", "recorded": recorded})
             else:
                 raise ValueError("Unsupported warning action.")
         except ValueError as exc:
@@ -698,7 +725,13 @@ class Handler(BaseHTTPRequestHandler):
             entries = self.db.rows("SELECT * FROM plans ORDER BY work_date DESC,department,location_code,shift_code")
             return self.send_body(plans(entries, requested_page))
         if path == "/sync":
-            return self.send_body(sync_page(*default_range()))
+            defaults = default_range()
+            try:
+                dates = validate_range(query.get("date_from", [defaults[0]])[0],
+                                       query.get("date_to", [defaults[1]])[0])
+            except ValueError:
+                dates = defaults
+            return self.send_body(sync_page(*dates))
         if path in RECORD_VIEWS:
             title, source, sort = RECORD_VIEWS[path]
             fields = {}

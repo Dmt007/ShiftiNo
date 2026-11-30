@@ -58,6 +58,15 @@ def normalize_key_value(value: Any) -> str:
     return _normalize_date_prefix(text)
 
 
+def mobile_for_sms(value: str | None) -> str | None:
+    mobile = re.sub(r"[\s()-]", "", (value or "").translate(_DIGITS))
+    if mobile.startswith(("+98", "0098")):
+        mobile = "0" + mobile.partition("98")[2]
+    elif re.fullmatch(r"9[0-9]{9}", mobile):
+        mobile = "0" + mobile
+    return mobile if re.fullmatch(r"09[0-9]{9}", mobile) else None
+
+
 def shift_key(title: Any, start: Any, end: Any, address: Any, task: Any) -> str:
     """Build the canonical join key requested by the reporting layer."""
     parts = [normalize_key_value(value) for value in (title, start, end, address, task)]

@@ -28,6 +28,16 @@ PENDING_STATUSES = {"pending", "در انتظار"}
 TEHRAN = ZoneInfo("Asia/Tehran")
 
 
+def tehran_wall_time(value: str | None) -> str | None:
+    try:
+        timestamp = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    if timestamp.tzinfo is not None:
+        timestamp = timestamp.astimezone(TEHRAN).replace(tzinfo=None)
+    return timestamp.isoformat(sep=" ")
+
+
 def booking_kind(status: object) -> str | None:
     status = normalize_key_value(status)
     if status in BOOKED_RESERVATION_STATUSES:
@@ -74,10 +84,13 @@ ATTENDANCE_OBSERVED_SQL = """CASE
         THEN json_extract(a.source_payload,'$.attendance_exported_at')
         ELSE a.observed_at END
     ELSE a.observed_at END"""
-ATTENDANCE_OUTCOME_SQL = f"""CASE WHEN {BOOKING_KIND_SQL}='booked' THEN
-    report_attendance_outcome(a.status, {ATTENDANCE_RAW_SQL}, s.end_at,
-        strftime('%Y-%m-%dT%H:%M:%SZ','now'), {ATTENDANCE_OBSERVED_SQL})
-END"""
+def attendance_outcome_sql(as_of: str) -> str:
+    return f"""CASE WHEN {BOOKING_KIND_SQL}='booked' THEN
+        report_attendance_outcome(a.status, {ATTENDANCE_RAW_SQL}, s.end_at, {as_of}, {ATTENDANCE_OBSERVED_SQL})
+    END"""
+
+
+ATTENDANCE_OUTCOME_SQL = attendance_outcome_sql("strftime('%Y-%m-%dT%H:%M:%SZ','now')")
 UNIQUE_REAL_SHIFT_SQL = """(SELECT COUNT(*) FROM shifts other
     WHERE other.shift_core_key={shift}.shift_core_key AND other.canceled_at IS NULL
       AND other.source_shift_id NOT LIKE 'excel-shift:%')=1"""
