@@ -1,6 +1,10 @@
+from datetime import datetime
+from html.parser import HTMLParser
 from unittest import TestCase
+from unittest.mock import patch
 
 from shiftino_platform.db import Database
+from shiftino_platform.warning_views import warning_page
 from shiftino_platform.warnings import (
     delete_warning_batch, prepare_warning_batch, record_warning_dispatch, warning_recipients, warning_settings,
     warning_test_contact, warning_workbook,
@@ -28,6 +32,39 @@ class WarningRepeatPreventionTests(TestCase):
 
     def record(self, batch, *mobiles):
         return record_warning_dispatch(self.db, batch, list(mobiles), self.sent_at)
+
+    def test_analysis_defaults_and_saved_batch_do_not_override_new_list(self):
+        fixed_time = datetime.fromisoformat("2026-12-01T20:00:00+03:30")
+        with patch("shiftino_platform.warnings.datetime") as clock:
+            clock.now.return_value = fixed_time
+            settings = warning_settings({})
+            self.assertEqual((settings.date_from, settings.date_to), ("2026-11-10", "2026-11-30"))
+            self.assertEqual((settings.reservation_unit, settings.minimum_bookings,
+                              settings.absence_threshold_bp, settings.additional_absences), ("shifts", 3, 4000, 2))
+            old = warning_settings({"date_from": "2026-11-01", "date_to": "2026-11-07",
+                                    "reservation_unit": "days", "minimum_bookings": "7",
+                                    "absence_percent": "50", "additional_absences": "1"})
+            batch_id = prepare_warning_batch(self.db, old, [self.alex])
+            batch = self.db.rows("SELECT *,1 AS recipient_count,0 AS sent_count FROM warning_batches WHERE id=?", (batch_id,))[0]
+            page = warning_page({}, [batch], batch, warning_recipients(self.db, batch_id))
+
+        class Inputs(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.values = {}
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if tag == "input" and attrs.get("name"):
+                    self.values[attrs["name"]] = attrs.get("value")
+        inputs = Inputs()
+        inputs.feed(page)
+        self.assertEqual({key: inputs.values[key] for key in
+                         ("date_from", "date_to", "minimum_bookings", "absence_percent", "additional_absences")},
+                         {"date_from": "2026-11-10", "date_to": "2026-11-30", "minimum_bookings": "3",
+                          "absence_percent": "40", "additional_absences": "2"})
+        self.assertIn('value="shifts" selected', page)
+        self.assertEqual(self.db.scalar("SELECT additional_absences FROM warning_batches WHERE id=?", (batch_id,)), 1)
 
     def test_saved_lists_recheck_history_and_record_only_eligible_rows(self):
         original = self.prepare(5, self.alex)

@@ -4,7 +4,8 @@ from html import escape
 from .panel_ui import layout, link, stats, table, with_query
 from .report_dimensions import TEHRAN
 from .warnings import (
-    DEFAULT_ABSENCE_PERCENT, DEFAULT_MINIMUM_BOOKINGS, LEGACY_SMS_MESSAGE, MAX_TEMPLATE_LENGTH, SMS_MESSAGE,
+    DEFAULT_ABSENCE_PERCENT, DEFAULT_MINIMUM_BOOKINGS, DEFAULT_RESERVATION_UNIT, DEFAULT_ADDITIONAL_ABSENCES,
+    LEGACY_SMS_MESSAGE, MAX_TEMPLATE_LENGTH, SMS_MESSAGE, warning_date_range,
     WARNING_EXPORT, WARNING_PATH, WARNING_TEMPLATE_EXPORT, render_warning_message, warning_test_row,
 )
 
@@ -410,16 +411,12 @@ def warning_page(fields: dict, batches: list[dict], batch: dict | None, rows: li
                  shift_history: list[dict] | None = None, test_contact: dict | None = None) -> str:
     monitoring = fields.get("view") == "monitor"
     saved_settings = batch or {}
-    natural_unit = saved_settings.get("reservation_unit", "days")
-    minimum = saved_settings.get("minimum_bookings", DEFAULT_MINIMUM_BOOKINGS)
-    threshold = saved_settings.get("absence_threshold_bp")
-    if natural_unit == "absences":
-        natural_unit, minimum = "days", DEFAULT_MINIMUM_BOOKINGS
+    default_from, default_to = warning_date_range()
 
     def field(key: str, default: str = "") -> str:
         return escape(str(fields.get(key, default)))
 
-    unit = fields.get("reservation_unit", natural_unit)
+    unit = fields.get("reservation_unit", DEFAULT_RESERVATION_UNIT)
     build_error = bool(error and fields.get("action") == "prepare")
     builder_open = " open" if not batch or build_error else ""
     builder_message = fields.get("message_template", SMS_MESSAGE) if build_error else (
@@ -434,15 +431,15 @@ def warning_page(fields: dict, batches: list[dict], batch: dict | None, rows: li
 <h2>Eligibility</h2>
 <div class="filters warning-rules">
 <input type="hidden" name="action" value="prepare">
-<label>From<input name="date_from" type="date" value="{field('date_from', saved_settings.get('date_from', ''))}" required></label>
-<label>To<input name="date_to" type="date" value="{field('date_to', saved_settings.get('date_to', ''))}" required></label>
+<label>From<input name="date_from" type="date" value="{field('date_from', default_from)}" required></label>
+<label>To<input name="date_to" type="date" value="{field('date_to', default_to)}" required></label>
 <label>Count reservations by<select name="reservation_unit">
 <option value="days"{' selected' if unit == 'days' else ''}>Distinct booked days</option>
 <option value="shifts"{' selected' if unit == 'shifts' else ''}>Booked shifts</option>
 </select></label>
-<label>Minimum booked<input name="minimum_bookings" type="number" value="{field('minimum_bookings', minimum)}" min="1" max="999999" required></label>
-<label>Absence rate above (%)<input name="absence_percent" type="number" value="{field('absence_percent', DEFAULT_ABSENCE_PERCENT if threshold is None else f'{threshold / 100:g}')}" min="0" max="100" step="0.01" required></label>
-<label>Further absences (n)<input name="additional_absences" type="number" value="{field('additional_absences', saved_settings.get('additional_absences', 2))}" min="1" max="999" required></label>
+<label>Minimum booked<input name="minimum_bookings" type="number" value="{field('minimum_bookings', DEFAULT_MINIMUM_BOOKINGS)}" min="1" max="999999" required></label>
+<label>Absence rate above (%)<input name="absence_percent" type="number" value="{field('absence_percent', DEFAULT_ABSENCE_PERCENT)}" min="0" max="100" step="0.01" required></label>
+<label>Further absences (n)<input name="additional_absences" type="number" value="{field('additional_absences', DEFAULT_ADDITIONAL_ABSENCES)}" min="1" max="999" required></label>
 </div>
 <p class="warning-hint">Absence rate is the share of booked shifts marked absent.</p>
 </section>

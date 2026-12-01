@@ -5,7 +5,7 @@ import sqlite3
 import threading
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from string import Formatter
@@ -25,8 +25,11 @@ WARNING_PATH = "/attendance-warnings"
 WARNING_EXPORT = "/api/export/attendance-warnings.xlsx"
 WARNING_TEMPLATE_EXPORT = "/api/export/attendance-warning-template.txt"
 WARNING_WORKBOOK = Path(__file__).with_name("assets") / "shiftino-warning-sms-template.xlsx"
-DEFAULT_MINIMUM_BOOKINGS = 7
-DEFAULT_ABSENCE_PERCENT = 50
+DEFAULT_MINIMUM_BOOKINGS = 3
+DEFAULT_ABSENCE_PERCENT = 40
+DEFAULT_RESERVATION_UNIT = "shifts"
+DEFAULT_ADDITIONAL_ABSENCES = 2
+DEFAULT_LOOKBACK_DAYS = 21
 MAX_TEMPLATE_LENGTH = 4000
 SMS_COLUMNS = {"mobile": "mobile", "name": "Name", "period": "Period",
                "absence_count": "CountOfAbsence", "additional_absences": "n"}
@@ -92,14 +95,20 @@ def render_warning_message(template: str, row: dict) -> str:
     return template.format_map({column: values[key] for column, key in SMS_FIELDS.items()})
 
 
+def warning_date_range() -> tuple[str, str]:
+    today = datetime.now(TEHRAN).date()
+    return (today - timedelta(days=DEFAULT_LOOKBACK_DAYS)).isoformat(), (today - timedelta(days=1)).isoformat()
+
+
 def warning_settings(fields: dict) -> WarningSettings:
-    date_from, date_to = validate_range(fields.get("date_from"), fields.get("date_to"))
-    unit = fields.get("reservation_unit", "days")
+    default_from, default_to = warning_date_range()
+    date_from, date_to = validate_range(fields.get("date_from", default_from), fields.get("date_to", default_to))
+    unit = fields.get("reservation_unit", DEFAULT_RESERVATION_UNIT)
     if unit not in {"days", "shifts"}:
         raise ValueError("Choose booked days or booked shifts.")
     try:
         minimum = int(fields.get("minimum_bookings", DEFAULT_MINIMUM_BOOKINGS))
-        additional = int(fields.get("additional_absences", "2"))
+        additional = int(fields.get("additional_absences", DEFAULT_ADDITIONAL_ABSENCES))
     except (ValueError, TypeError):
         raise ValueError("Enter whole numbers for bookings and further absences.") from None
     if not 1 <= minimum <= 999999:
