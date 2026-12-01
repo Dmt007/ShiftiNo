@@ -134,6 +134,7 @@ class Database:
                 "reserved_days": "INTEGER",
                 "reserved_count": "INTEGER",
                 "sms_gender": "TEXT CHECK (sms_gender IN ('male', 'female', 'unknown'))",
+                "account_status": "TEXT CHECK (account_status IN ('manual_inactive', 'verified_inactive', 'verified_active'))",
             },
         }
         for table, columns in migrations.items():

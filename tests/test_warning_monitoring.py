@@ -1,7 +1,10 @@
 from unittest import TestCase
+from unittest.mock import patch
 
 from shiftino_platform.db import Database
-from shiftino_platform.warnings import warning_follow_up, warning_recipients, warning_shift_history
+from shiftino_platform.sources import SourceError
+from shiftino_platform.warning_views import warning_monitoring
+from shiftino_platform.warnings import update_warning_account, warning_follow_up, warning_recipients, warning_shift_history
 
 
 class WarningMonitoringTests(TestCase):
@@ -51,6 +54,56 @@ class WarningMonitoringTests(TestCase):
     def history(self, as_of):
         recipient = warning_recipients(self.db, 1)[0]
         return warning_shift_history(self.db, 1, recipient["recipient_id"], as_of)
+
+    def test_monitor_filters_and_history_links(self):
+        examples = (("Threshold reached", "manual_inactive"), ("Threshold reached", "verified_inactive"),
+                    ("Watching", "verified_active"), ("No shifts yet", None))
+        rows = [dict(name=f"Person {i}", recipient_id=i, status=status, account_status=account,
+                     employee_code=f"EMP{i}", absent_after=int(status == "Threshold reached"),
+                     absences_left=int(status != "Threshold reached")) for i, (status, account) in enumerate(examples, 1)]
+        for fields, expected in (({}, [1, 2, 3, 4]), ({"threshold": "1"}, [1, 2]),
+                                 ({"status": "Threshold reached", "account": "inactive"}, [1, 2]),
+                                 ({"account": "manual_inactive"}, [1]), ({"account": "verified_inactive"}, [2]),
+                                 ({"status": "Watching", "account": "verified_active"}, [3]),
+                                 ({"status": "No shifts yet", "account": "unrecorded"}, [4]),
+                                 ({"status": "Watching", "account": "inactive"}, [])):
+            with self.subTest(fields=fields):
+                page = warning_monitoring({"id": 7, "additional_absences": 1}, rows, fields, None, [])
+                displayed = [i for i in range(1, 5) if f'id="warning-account-{i}"' in page]
+                self.assertEqual(displayed, expected)
+                self.assertEqual("No recipients match the selected filters." in page, not expected)
+        history = warning_monitoring({"id": 7, "additional_absences": 1}, rows,
+                                     {"status": "Watching", "account": "verified_active"}, rows[2], [])
+        self.assertIn("status=Watching&amp;account=verified_active&amp;recipient=3#monitored-shifts", history)
+        self.assertIn('name="account" value="verified_active"', history)
+
+    @patch("shiftino_platform.warnings.CdpClient")
+    def test_account_actions_for_monitored_recipient(self, client):
+        def recipient():
+            return warning_recipients(self.db, 1)[0]
+
+        identity = recipient()["recipient_id"]
+        update_warning_account(self.db, 1, identity, "mark_inactive")
+        self.assertEqual(recipient()["account_status"], "manual_inactive")
+        client.assert_not_called()
+        change = client.return_value.set_user_active
+        change.side_effect = SourceError("Timed out")
+        with self.assertRaises(SourceError):
+            update_warning_account(self.db, 1, identity, "activate")
+        self.assertEqual(recipient()["account_status"], "manual_inactive")
+        change.side_effect = None
+        for action, active, status in (("deactivate", False, "verified_inactive"), ("activate", True, "verified_active")):
+            update_warning_account(self.db, 1, identity, action)
+            change.assert_called_with("EMP1", active)
+            self.assertEqual(recipient()["account_status"], status)
+        change.reset_mock()
+        with self.assertRaises(ValueError):
+            update_warning_account(self.db, 2, identity, "deactivate")
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE warning_recipients SET sent_at=NULL")
+        with self.assertRaises(ValueError):
+            update_warning_account(self.db, 1, identity, "deactivate")
+        change.assert_not_called()
 
     def test_exact_send_cutoff_and_timezone(self):
         self.add_user("original", self.mobile, "EMP1")

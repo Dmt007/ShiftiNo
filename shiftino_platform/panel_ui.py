@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 
 
 NAVIGATION = (
-    ("Workspace", (("/", "Overview"), ("/sync", "Update data"), ("/plans", "Daily plans"))),
+    ("Workspace", (("/", "Overview"), ("/sync", "Update data"), ("/plans", "Daily plans"), ("/bulk-sms", "Bulk SMS"))),
     ("Reports", (("/hr-analytics", "HR analytics"), ("/shift-performance", "Shift performance"), ("/performance", "People performance"), ("/attendance-audit", "Attendance audit"), ("/attendance-warnings", "Attendance warnings"))),
     ("Records", (("/shifts", "Shifts"), ("/reservations", "Reservations"), ("/attendance", "Attendance"), ("/users", "Users"), ("/groups", "Groups"))),
     ("System", (("/sync-runs", "Sync runs"), ("/issues", "Data quality"), ("/snapshots", "Raw snapshots"), ("/history", "Entity history"), ("/audit", "Audit log"))),

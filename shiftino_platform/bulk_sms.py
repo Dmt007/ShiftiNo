@@ -1,0 +1,268 @@
+import re
+from decimal import Decimal
+from html import escape
+from io import BytesIO
+from zipfile import BadZipFile
+
+from openpyxl import Workbook, load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
+
+from .db import Database
+from .keys import mobile_for_sms
+from .panel_ui import layout
+from .sources import SourceError
+from .xlsx_export import write_sheet
+
+
+PATH = "/bulk-sms"
+TEMPLATE_PATH = PATH + "/template"
+CAMPAIGNS = {"black-friday-bonus": "Black Friday bonus announcement", "black-friday-reminder": "Black Friday bonus reminder"}
+PARAMETERS = ("bonus_value", "period_start", "period_end", "shift_presence_count")
+RESERVATION_PARAMETERS = ("reservation_day", "reservation_start_hour", "reservation_end_hour")
+ANNOUNCEMENT = """{bonus_value}  میلیون تومان پاداش!!!
+ویژه بلک فرایدی!!!
+شیفتینویی عزیز، سلام
+💰از {period_start} تا {period_end} آذر، اگر در {shift_presence_count} شیفت حضور پیدا کنی، {bonus_value}  میلیون تومان پاداش علاوه بر حقوق خودت دریافت میکنی!
+⚠️ توجه داشته باشید که در این بازه حتما باید در {shift_presence_count} شیفت حضور داشته باشید تا واجد شرایط دریافت پاداش شوید!
+⏰ لینک رزرو {reservation_day} ساعت {reservation_start_hour} تا  {reservation_end_hour} فعال میشه، از دریافت پاداش جا نمونی!
+📲 پیامک رزرو رو که دریافت کردی، بلافاصله چک کن و {shift_presence_count} شیفتت رو سریع رزرو کن!
+باتشکر
+منابع انسانی اسنپ شاپ
+لغو ۱۱"""
+REMINDER = """{bonus_value} میلیون تومان پاداش بلک‌فرایدی برای شما!!!
+شیفتینویی عزیز، سلام؛
+از {period_start} تا {period_end} آذر، اگر حداقل {shift_presence_count} شیفت رو حضور پیدا کنی، علاوه بر دستمزد روزانه، {bonus_value} میلیون تومان هم پاداش دریافت میکنی!
+اگر هنوز رزرو نکردی، فرصت رو از دست نده و همین الان وارد لینک شو و شیفت‌هات رو ثبت کن.
+https://shiftino.snappshop.ir/login
+باتشکر"""
+
+
+def campaign_templates(db: Database) -> dict[str, str]:
+    templates = {"black-friday-bonus": ANNOUNCEMENT, "black-friday-reminder": REMINDER}
+    for row in db.rows("SELECT campaign, message FROM bulk_sms_templates"):
+        if row["campaign"] in templates:
+            templates[row["campaign"]] = row["message"]
+    return templates
+
+
+def save_template(db: Database, campaign: str, message: str) -> None:
+    if campaign not in CAMPAIGNS:
+        raise ValueError("Choose a campaign.")
+    if not message.strip():
+        raise ValueError("Enter the SMS template.")
+    allowed = PARAMETERS + (RESERVATION_PARAMETERS if campaign == "black-friday-bonus" else ())
+    for token in re.findall(r"\{([^{}]*)\}", message):
+        if token not in allowed:
+            raise ValueError(f"Unknown parameter: {{{token}}}.")
+    with db.transaction(immediate=True) as conn:
+        conn.execute("""INSERT INTO bulk_sms_templates(campaign, message) VALUES(?, ?)
+            ON CONFLICT(campaign) DO UPDATE SET message=excluded.message""", (campaign, message))
+
+
+def campaign_parameters(fields: dict) -> dict:
+    if fields.get("campaign") not in CAMPAIGNS:
+        raise ValueError("Choose a campaign.")
+    bonus, start, end, shifts = (fields.get(key, "").strip() for key in PARAMETERS)
+    bonus = bonus.replace("٫", ".")
+    if not re.fullmatch(r"\d+(?:\.\d+)?", bonus) or len(bonus.replace(".", "")) > 15 or Decimal(bonus) <= 0:
+        raise ValueError("Enter a positive bonus in millions of tomans (up to 15 digits).")
+    if not all(re.fullmatch(r"\d{1,2}", day) and 1 <= int(day) <= 30 for day in (start, end)):
+        raise ValueError("Start and end must be days 1 to 30 of Azar.")
+    if int(start) > int(end):
+        raise ValueError("The end day must be on or after the start day.")
+    if not re.fullmatch(r"\d{1,15}", shifts) or int(shifts) < 1:
+        raise ValueError("Enter a positive whole number of shifts.")
+    params = {"bonus_value": Decimal(bonus), "period_start": start, "period_end": end, "shift_presence_count": int(shifts)}
+    if fields["campaign"] == "black-friday-bonus":
+        day, opening, closing = (fields.get(key, "").strip() for key in RESERVATION_PARAMETERS)
+        if not day:
+            raise ValueError("Enter the reservation day.")
+        for value in (opening, closing):
+            hour, _, minute = value.partition(":")
+            if not re.fullmatch(r"\d{1,2}(?::\d{2})?", value) or int(hour) > 23 or int(minute or 0) > 59:
+                raise ValueError("Enter the reservation hours in 24-hour time, for example 17:00.")
+        params.update(zip(RESERVATION_PARAMETERS, (day, opening, closing)))
+    return params
+
+
+def active_recipients(directory: bytes) -> tuple[list[str], int, int]:
+    try:
+        workbook = load_workbook(BytesIO(directory), read_only=True, data_only=True)
+    except (BadZipFile, InvalidFileException, OSError, KeyError) as exc:
+        raise SourceError("The Shiftino user directory could not be opened.") from exc
+    try:
+        rows = workbook.active.values
+        header = next(rows, ())
+        if "موبایل" not in header or "فعال" not in header:
+            raise SourceError("The Shiftino user directory is missing the mobile or active column.")
+        mobile_col, active_col = header.index("موبایل"), header.index("فعال")
+        mobiles = set()
+        invalid = duplicates = 0
+        for row in rows:
+            if not any(row):
+                continue
+            active = str(row[active_col]).strip().lower()
+            if active in {"خیر", "غیرفعال", "no", "false", "0"}:
+                continue
+            if active not in {"بله", "فعال", "yes", "true", "1"}:
+                raise SourceError("Shiftino returned an unrecognized account status.")
+            mobile = mobile_for_sms(str(row[mobile_col] or ""))
+            if not mobile:
+                invalid += 1
+            elif mobile in mobiles:
+                duplicates += 1
+            else:
+                mobiles.add(mobile)
+        return sorted(mobiles), invalid, duplicates
+    finally:
+        workbook.close()
+
+
+def campaign_workbook(mobiles: list[str], parameters: dict) -> Workbook:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Worksheet"
+    columns = {key: key for key in ("mobile", *parameters)}
+    write_sheet(sheet, columns, [{"mobile": number, **parameters} for number in mobiles])
+    return workbook
+
+
+def bulk_sms_page(templates: dict[str, str], fields: dict | None = None, error: str = "") -> str:
+    fields = fields or {}
+    campaign = fields.get("campaign")
+    if campaign not in CAMPAIGNS:
+        campaign = "black-friday-bonus"
+    options = "".join(f'<option value="{key}" data-template="{escape(templates[key])}"'
+                      f'{" selected" if key == campaign else ""}>{label}</option>'
+                      for key, label in CAMPAIGNS.items())
+
+    def field(key: str, label: str, mode: str = "numeric") -> str:
+        return (f'<label>{label}<input required name="{key}" inputmode="{mode}" '
+                f'value="{escape(fields.get(key, ""))}" autocomplete="off"></label>')
+
+    reservation_attrs = "" if campaign == "black-friday-bonus" else " hidden disabled"
+    content = f"""<div class="sms-layout"><section class="panel">
+    <header class="section-heading"><h2>Campaign settings</h2></header>
+    <form class="filters sms-form" method="post" action="{PATH}">
+    <label class="sms-wide">Campaign<select name="campaign">{options}</select></label>
+    {field("bonus_value", "Bonus (million tomans)", "decimal")}{field("shift_presence_count", "Minimum shifts attended")}
+    {field("period_start", "Start day in Azar")}{field("period_end", "End day in Azar")}
+    <fieldset class="sms-wide sms-reservation"{reservation_attrs}><legend>Reservation window</legend>
+    <div>{field("reservation_day", "Reservation day", "text")}
+    {field("reservation_start_hour", "Start time (24h)", "text")}{field("reservation_end_hour", "End time (24h)", "text")}</div></fieldset>
+    <div class="sms-wide"><button class="button primary">Download Excel</button></div>
+    <p class="sms-wide sms-feedback" role="status">{escape(error)}</p></form></section>
+    <section class="panel"><header class="section-heading"><h2>SMS preview</h2><span class="sms-campaign">{CAMPAIGNS[campaign]}</span></header>
+    <pre class="sms-preview" dir="rtl" lang="fa">{escape(templates[campaign])}</pre>
+    <details class="sms-editor"><summary>Edit template</summary>
+    <form method="post" action="{TEMPLATE_PATH}">
+    <input type="hidden" name="campaign" value="{campaign}">
+    <label>Message template<textarea name="message" rows="7" dir="rtl" lang="fa" required>{escape(templates[campaign])}</textarea></label>
+    <div class="sms-parameters">Parameters: {' · '.join('<code>{' + key + '}</code>' for key in PARAMETERS)}
+    <span class="reservation-tokens"{' hidden' if reservation_attrs else ''}> · {' · '.join('<code>{' + key + '}</code>' for key in RESERVATION_PARAMETERS)}</span></div>
+    <button class="button" type="submit">Save template</button>
+    <span class="sms-feedback" role="status"></span></form></details></section></div>"""
+    return layout(PATH, "Bulk SMS", "Export one row per valid mobile number from the live Shiftino active-user directory.",
+                  content, style=STYLE, script=SCRIPT)
+
+
+STYLE = """
+.sms-layout{display:grid;grid-template-columns:minmax(320px,.9fr) minmax(0,1.1fr);gap:16px;align-items:start}
+.sms-layout .panel{margin:0}.filters.sms-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding:18px}
+.sms-form label{min-width:0}.filters.sms-form input{width:100%}.sms-wide{grid-column:1/-1}
+.sms-preview{margin:0;padding:20px;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:2}
+.sms-feedback{margin:0;font-size:13px;color:var(--sidebar-ink)}.sms-feedback:empty{display:none}
+.sms-campaign,.sms-parameters{font-size:12px;color:var(--muted)}
+.sms-reservation{margin:0;padding:10px 0 0;border:0;border-top:1px solid var(--line);min-width:0}
+.sms-reservation legend{padding:0 6px 0 0;font-weight:650}.sms-reservation div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.sms-reservation label:first-child{grid-column:1/-1}
+.sms-editor{border-top:1px solid var(--line);padding:12px 18px}
+.sms-editor summary{cursor:pointer;color:var(--accent-text);font-weight:650}
+.sms-editor form,.sms-editor label{display:grid;gap:8px}.sms-editor form{padding:12px 0;justify-items:start}
+.sms-editor label{width:100%}.sms-editor textarea{box-sizing:border-box;width:100%;padding:10px;font:inherit;line-height:1.75;color:var(--ink);background:var(--field);border:1px solid var(--field-border);border-radius:8px;resize:vertical}
+@media(max-width:1000px){.sms-layout{grid-template-columns:minmax(0,1fr)}}
+"""
+
+SCRIPT = r"""
+const form = document.querySelector('.sms-form');
+const preview = document.querySelector('.sms-preview');
+const campaignSelect = form.elements.campaign;
+const editor = document.querySelector('.sms-editor form');
+const message = editor.elements.message;
+const save = editor.querySelector('button');
+const saveStatus = editor.querySelector('[role=status]');
+const drafts = new Map();
+function previewMessage() {
+    preview.textContent = message.value.replace(/\{(\w+)\}/g, (token, key) => {
+        const field = form.elements.namedItem(key);
+        return field instanceof HTMLInputElement && !field.matches(':disabled') ? field.value.trim() || token : token;
+    });
+}
+function selectTemplate() {
+    const option = campaignSelect.selectedOptions[0];
+    const reservation = form.querySelector('.sms-reservation');
+    reservation.hidden = reservation.disabled = option.value !== 'black-friday-bonus';
+    document.querySelector('.reservation-tokens').hidden = reservation.hidden;
+    editor.elements.campaign.value = option.value;
+    document.querySelector('.sms-campaign').textContent = option.textContent;
+    message.value = drafts.get(option.value) ?? option.dataset.template;
+    saveStatus.textContent = message.value !== option.dataset.template ? 'Unsaved changes' : '';
+    previewMessage();
+}
+campaignSelect.addEventListener('change', selectTemplate);
+message.addEventListener('input', () => {
+    drafts.set(campaignSelect.value, message.value);
+    saveStatus.textContent = message.value !== campaignSelect.selectedOptions[0].dataset.template ? 'Unsaved changes' : '';
+    previewMessage();
+});
+editor.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const option = campaignSelect.selectedOptions[0];
+    const text = message.value;
+    save.disabled = true;
+    saveStatus.textContent = 'Saving…';
+    try {
+        const response = await fetch(editor.action, {method: 'POST', body: new URLSearchParams(new FormData(editor)),
+            headers: {Accept: 'application/json'}});
+        if (!response.ok) throw Error((await response.json()).error || 'Could not save template.');
+        option.dataset.template = text;
+        if (drafts.get(option.value) === text) drafts.delete(option.value);
+        if (campaignSelect.value === option.value)
+            saveStatus.textContent = message.value === text ? 'Template saved.' : 'Unsaved changes';
+    } catch (error) {
+        if (campaignSelect.value === option.value) saveStatus.textContent = error.message;
+    } finally { save.disabled = false; }
+});
+form.addEventListener('input', previewMessage);
+selectTemplate();
+form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const feedback = form.querySelector('[role=status]');
+    const button = form.querySelector('button');
+    if (button.disabled) return;
+    const body = new URLSearchParams(new FormData(form));
+    button.disabled = true;
+    feedback.textContent = 'Reading active users from Shiftino. Sign in to the Shiftino Chrome window if prompted.';
+    try {
+        const response = await fetch(form.action, {method: 'POST', body, headers: {Accept: 'application/json'}});
+        if (!response.ok) {
+            const result = await response.json();
+            throw Error(result.error || 'Could not create the workbook.');
+        }
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const download = document.createElement('a');
+        download.href = url;
+        download.download = response.headers.get('Content-Disposition').split('filename=')[1];
+        document.body.append(download);
+        download.click();
+        download.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        feedback.textContent = response.headers.get('X-SMS-Summary');
+    } catch (error) {
+        feedback.textContent = error.message;
+    } finally {
+        button.disabled = false;
+    }
+});
+"""

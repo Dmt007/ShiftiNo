@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -13,6 +14,7 @@ from openpyxl import load_workbook
 
 from .db import Database, now
 from .keys import mobile_for_sms
+from .sources import CdpClient
 from .panel_sync import validate_range
 from .report_dimensions import (
     ATTENDANCE_JOIN_SQL, BOOKING_KIND_SQL, REPORT_BOOKING_SQL, SHIFT_LOCATION_SQL, TEHRAN, attendance_outcome_sql,
@@ -229,8 +231,39 @@ def update_warning_message(db: Database, batch_id: int, fields: dict) -> None:
             raise ValueError("A batch with these settings and this SMS template already exists.") from None
 
 
+_ACCOUNT_ACTION_LOCK = threading.Lock()
+_PENDING_ACCOUNTS: dict[tuple[int, int], str] = {}
+
+
+def update_warning_account(db: Database, batch_id: int, recipient_id: int, action: str) -> None:
+    statuses = {"mark_inactive": "manual_inactive", "deactivate": "verified_inactive", "activate": "verified_active"}
+    if action not in statuses:
+        raise ValueError("Choose an account action.")
+    key = (batch_id, recipient_id)
+    with _ACCOUNT_ACTION_LOCK:
+        rows = db.rows("""SELECT employee_code FROM warning_recipients
+            WHERE batch_id=? AND rowid=? AND sent_at IS NOT NULL""", key)
+        if not rows:
+            raise ValueError("Choose a monitored recipient in this warning list.")
+        code = (rows[0]["employee_code"] or "").strip()
+        if key in _PENDING_ACCOUNTS or (code and code.upper() in _PENDING_ACCOUNTS.values()):
+            raise ValueError("An account change is already in progress for this person.")
+        _PENDING_ACCOUNTS[key] = code.upper()
+    try:
+        if action != "mark_inactive":
+            CdpClient().set_user_active(code, action == "activate")
+        with db.transaction(immediate=True) as conn:
+            conn.execute("UPDATE warning_recipients SET account_status=? WHERE batch_id=? AND rowid=?",
+                         (statuses[action], *key))
+    finally:
+        with _ACCOUNT_ACTION_LOCK:
+            del _PENDING_ACCOUNTS[key]
+
+
 def delete_warning_batch(db: Database, batch_id: int) -> dict:
-    with db.transaction(immediate=True) as conn:
+    with _ACCOUNT_ACTION_LOCK, db.transaction(immediate=True) as conn:
+        if any(batch == batch_id for batch, _ in _PENDING_ACCOUNTS):
+            raise ValueError("An account change is in progress for this warning list.")
         batch = conn.execute(
             "SELECT id, date_from, date_to, COUNT(w.mobile) AS recipient_count "
             "FROM warning_batches b LEFT JOIN warning_recipients w ON w.batch_id=b.id "
@@ -303,7 +336,7 @@ def record_warning_dispatch(db: Database, batch_id: int, mobiles: list[str], sen
 
 def warning_recipients(db: Database, batch_id: int) -> list[dict]:
     rows = db.rows("""SELECT w.rowid AS recipient_id, w.mobile, w.name, w.source_user_id, w.employee_code, w.absence_count, w.sent_at,
-        w.reserved_days, w.reserved_count, ROUND(100.0 * w.absence_count / w.reserved_count, 1) AS absence_rate,
+        w.reserved_days, w.reserved_count, w.account_status, ROUND(100.0 * w.absence_count / w.reserved_count, 1) AS absence_rate,
         b.period, b.additional_absences, COALESCE(w.sms_gender, u.gender) AS gender
         FROM warning_recipients w
         JOIN warning_batches b ON b.id=w.batch_id

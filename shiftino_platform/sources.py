@@ -21,7 +21,7 @@ _LOCAL_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 BROWSER_SESSION_ERRORS = {"CHROME_NOT_FOUND", "CHROME_START_FAILED", "LOGIN_TIMEOUT"}
 _FETCH_INERTIA = """
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const fetchProps = async path => {
+const fetchProps = async (path, maxAttempts = 5) => {
     const url = new URL(path, base);
     if (location.origin !== base) throw Error('SHIFTINO_LOGIN_REQUIRED');
     for (let attempt = 0; ; attempt++) {
@@ -48,7 +48,7 @@ const fetchProps = async path => {
             if (!payload.props || typeof payload.props !== 'object') throw Error('Invalid Shiftino page data');
             return {props: payload.props, url: url.toString()};
         } catch (error) {
-            if (attempt === 4 || /SHIFTINO_LOGIN_REQUIRED|SHIFTINO_REQUEST_REJECTED/.test(error.message)) throw error;
+            if (attempt + 1 >= maxAttempts || /SHIFTINO_LOGIN_REQUIRED|SHIFTINO_REQUEST_REJECTED/.test(error.message)) throw error;
             await sleep(Math.max(retryAfter || 0, 2000 * 2 ** attempt + Math.random() * 500));
         }
     }
@@ -342,11 +342,64 @@ class CdpClient:
 
         return retry_call(evaluate, self.retry_policy)
 
+    def set_user_active(self, employee_code: str, active: bool) -> None:
+        if not employee_code.strip():
+            raise ValueError("A personnel code is required to change this account in Shiftino.")
+        tab = self.wait_for_session()
+        expression = f"""(async () => {{
+            const base = {json.dumps(self.origin)}, code = {json.dumps(employee_code)}, active = {json.dumps(active)};
+            {_FETCH_INERTIA}
+        """ + """
+            const normalize = value => String(value ?? '').trim().toUpperCase()
+                .replace(/[۰-۹]/g, c => c.charCodeAt(0) - 0x6f0)
+                .replace(/[٠-٩]/g, c => c.charCodeAt(0) - 0x660);
+            const search = new URLSearchParams({has_contract: '', is_active: '', search: normalize(code)});
+            const lookup = async () => {
+                const {props} = await fetchProps('/admin/users?' + search, 1);
+                const {rows, last} = readPage(props.users, 1, 'user search');
+                const matches = rows.filter(user => normalize(user.employee_code) === normalize(code));
+                if (last !== 1 || matches.length !== 1)
+                    throw Error('Shiftino must return exactly one matching personnel code.');
+                const user = matches[0];
+                if (!/^[a-zA-Z0-9_-]+$/.test(String(user.id ?? '')) ||
+                    ![true, false, 1, 0, '1', '0'].includes(user.is_active))
+                    throw Error('Shiftino returned an unknown account ID or status.');
+                return {id: user.id, active: Boolean(Number(user.is_active))};
+            };
+            const before = await lookup();
+            if (before.active === active) return true;
+            const token = document.cookie.split('; ').find(item => item.startsWith('XSRF-TOKEN='));
+            const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
+            const headers = {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'};
+            if (token) headers['X-XSRF-TOKEN'] = decodeURIComponent(token.slice('XSRF-TOKEN='.length));
+            else if (csrf) headers['X-CSRF-TOKEN'] = csrf;
+            else throw Error('SHIFTINO_LOGIN_REQUIRED');
+            // This endpoint toggles. Send once, then verify using a fresh directory read.
+            const response = await fetch('/admin/users/' + encodeURIComponent(before.id) + '/toggle-active', {
+                method: 'POST', credentials: 'same-origin', headers, body: '{}',
+                redirect: 'manual', signal: AbortSignal.timeout(30000)
+            });
+            if (!response.ok && response.type !== 'opaqueredirect')
+                throw Error('Shiftino rejected the account change (HTTP ' + response.status + ').');
+            const after = await lookup();
+            if (after.id !== before.id || after.active !== active)
+                throw Error('Shiftino did not confirm the requested account status.');
+            return true;
+        })()"""
+        if self._evaluate(tab, expression, timeout=100) is not True:
+            raise SourceError("Shiftino did not confirm the requested account status.")
+
     def shift_export(self, max_bytes: int) -> bytes:
+        return self._download_workbook("/admin/shifts/export", max_bytes)
+
+    def active_user_export(self, max_bytes: int) -> bytes:
+        return self._download_workbook("/admin/users/export?is_active=true", max_bytes)
+
+    def _download_workbook(self, path: str, max_bytes: int) -> bytes:
         expression = f"""(async () => {{
             const base = {json.dumps(self.origin)};
             if (location.origin !== base) throw Error('SHIFTINO_LOGIN_REQUIRED');
-            const response = await fetch(base + '/admin/shifts/export', {{
+            const response = await fetch(base + {json.dumps(path)}, {{
                 credentials: 'same-origin', cache: 'no-store', redirect: 'manual',
                 signal: AbortSignal.timeout(90000)
             }});

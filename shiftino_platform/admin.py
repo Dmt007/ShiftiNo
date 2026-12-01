@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 from zoneinfo import ZoneInfo
 
+from . import bulk_sms
 from .db import Database
 from .date_picker import DATE_PICKER
 from .hr_analytics import HR_EXPORT, HR_PATH, HR_VIEWS, hr_report, report_dates
@@ -30,7 +31,7 @@ from .sync_page import sync_page
 from .warning_views import warning_page
 from .warnings import (
     LEGACY_SMS_MESSAGE, WARNING_EXPORT, WARNING_PATH, WARNING_TEMPLATE_EXPORT, prepare_warning_batch,
-    delete_warning_batch, record_warning_dispatch, update_warning_gender, update_warning_message,
+    delete_warning_batch, record_warning_dispatch, update_warning_account, update_warning_gender, update_warning_message,
     warning_follow_up, warning_recipients, warning_settings, warning_shift_history, warning_test_contact, warning_workbook,
 )
 from .xlsx_export import write_sheet
@@ -386,7 +387,7 @@ class Handler(BaseHTTPRequestHandler):
     def send_json(self, value: Any, status: int = 200) -> None:
         self.send_body(json.dumps(value, ensure_ascii=False, default=str), status, "application/json; charset=utf-8")
 
-    def send_workbook(self, workbook: Workbook, name: str, details: dict) -> None:
+    def send_workbook(self, workbook: Workbook, name: str, details: dict, *, summary: str = "") -> None:
         buffer = io.BytesIO()
         workbook.save(buffer)
         payload = buffer.getvalue()
@@ -395,9 +396,32 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", WORKBOOK_CONTENT_TYPE)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Disposition", f"attachment; filename={name}.xlsx")
+        if summary:
+            self.send_header("X-SMS-Summary", summary)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
+
+    def export_bulk_sms(self) -> None:
+        fields = {}
+        try:
+            fields = {k: v[0] for k, v in parse_qs(self.read_request_text()).items()}
+            parameters = bulk_sms.campaign_parameters(fields)
+            directory = CdpClient().active_user_export(MAX_WORKBOOK_SIZE)
+            mobiles, invalid, duplicates = bulk_sms.active_recipients(directory)
+            if not mobiles:
+                raise ValueError(f"No active recipients have a valid mobile number. Invalid or missing numbers: {invalid}.")
+        except (ValueError, OSError, SourceError) as exc:
+            status = 502 if isinstance(exc, SourceError) else 400
+            if "application/json" in self.headers.get("Accept", ""):
+                return self.send_json({"error": str(exc)}, status)
+            return self.send_body(bulk_sms.bulk_sms_page(bulk_sms.campaign_templates(self.db), fields, str(exc)), status)
+        campaign = fields["campaign"]
+        details = {"campaign": campaign, "rows": len(mobiles), "invalid": invalid, "duplicates": duplicates,
+                   **{key: str(value) for key, value in parameters.items()}}
+        summary = (f"Exported {len(mobiles):,} unique mobile numbers. "
+                   f"Skipped {invalid} invalid or missing numbers and {duplicates} duplicates.")
+        return self.send_workbook(bulk_sms.campaign_workbook(mobiles, parameters), campaign, details, summary=summary)
 
     def serve_hr_report(self, query: dict[str, list[str]], export: bool = False) -> None:
         view = query.get("view", ["staffing"])[0]
@@ -507,7 +531,7 @@ class Handler(BaseHTTPRequestHandler):
             form = parse_qs(self.read_request_text(), keep_blank_values=True)
             fields = {key: values[0] for key, values in form.items()}
             action = fields.get("action")
-            if action in {"update_template", "update_gender", "delete", "record"}:
+            if action in {"update_template", "update_gender", "delete", "record", "mark_inactive", "deactivate", "activate"}:
                 batch_id = sqlite_id(fields.get("batch", ""), "Choose a warning batch.")
             if action == "prepare":
                 settings = warning_settings(fields)
@@ -525,6 +549,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.db.audit("update_warning_gender", self.client_address[0], self.path,
                               {"batch": batch_id, "mobile": mobile, "gender": gender})
                 target = with_query(WARNING_PATH, {"batch": batch_id, "gender_saved": "1"}) + "#warning-recipients"
+            elif action in {"mark_inactive", "deactivate", "activate"}:
+                fields["view"] = "monitor"
+                recipient_id = sqlite_id(fields.get("account_recipient", ""), "Choose a monitored recipient.")
+                update_warning_account(self.db, batch_id, recipient_id, action)
+                self.db.audit("warning_account_" + action, self.client_address[0], self.path,
+                              {"batch": batch_id, "recipient": recipient_id})
+                target = with_query(WARNING_PATH, {"batch": batch_id, "view": "monitor",
+                                    "threshold": fields.get("threshold"), "status": fields.get("status"),
+                                    "account": fields.get("account"), "recipient": fields.get("recipient")})
+                target += f"#warning-account-{recipient_id}"
             elif action == "delete":
                 deleted = delete_warning_batch(self.db, batch_id)
                 self.db.audit("delete_warning_batch", self.client_address[0], self.path, deleted)
@@ -536,6 +570,8 @@ class Handler(BaseHTTPRequestHandler):
                 target = with_query(WARNING_PATH, {"batch": batch_id, "view": "monitor", "recorded": recorded})
             else:
                 raise ValueError("Unsupported warning action.")
+        except SourceError as exc:
+            return self.serve_warning_report(fields, error=f"Account status could not be verified. {exc}", status=502)
         except (OSError, ValueError) as exc:
             return self.serve_warning_report(fields, error=str(exc), status=400)
         self.send_response(303)
@@ -548,6 +584,21 @@ class Handler(BaseHTTPRequestHandler):
         if not self._same_origin_write():
             return self.send_json({"error": "Submit changes from the Shiftino panel."}, 403)
         parsed = urlparse(self.path)
+        if parsed.path == bulk_sms.TEMPLATE_PATH:
+            try:
+                form = parse_qs(self.read_request_text())
+                campaign = form.get("campaign", [""])[0]
+                bulk_sms.save_template(self.db, campaign, form.get("message", [""])[0])
+            except (ValueError, OSError) as exc:
+                return self.send_json({"error": str(exc)}, 400)
+            if "application/json" in self.headers.get("Accept", ""):
+                return self.send_json({"saved": True})
+            self.send_response(303)
+            self.send_header("Location", with_query(bulk_sms.PATH, {"campaign": campaign}))
+            self.end_headers()
+            return
+        if parsed.path == bulk_sms.PATH:
+            return self.export_bulk_sms()
         if parsed.path == "/plans":
             try:
                 form = parse_qs(self.read_request_text())
@@ -660,6 +711,9 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         query = parse_qs(parsed.query)
         requested_page = query.get("page", ["1"])[0]
+        if path == bulk_sms.PATH:
+            return self.send_body(bulk_sms.bulk_sms_page(bulk_sms.campaign_templates(self.db),
+                                  {"campaign": query.get("campaign", [""])[0]}))
         if path == LOGO_URL:
             logo = Path(__file__).with_name("assets") / "shiftino-logo.png"
             return self.send_body(logo.read_bytes(), content_type="image/png")

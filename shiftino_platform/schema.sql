@@ -207,6 +207,11 @@ CREATE TABLE IF NOT EXISTS audit_log (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS bulk_sms_templates (
+  campaign TEXT PRIMARY KEY,
+  message TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS warning_batches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   date_from TEXT NOT NULL,
@@ -233,6 +238,7 @@ CREATE TABLE IF NOT EXISTS warning_recipients (
   reserved_days INTEGER,
   reserved_count INTEGER,
   sms_gender TEXT CHECK (sms_gender IN ('male', 'female', 'unknown')),
+  account_status TEXT CHECK (account_status IN ('manual_inactive', 'verified_inactive', 'verified_active')),
   sent_at TEXT,
   PRIMARY KEY(batch_id, mobile)
 );
