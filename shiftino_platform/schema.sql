@@ -216,6 +216,7 @@ CREATE TABLE IF NOT EXISTS deactivation_notices (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   mobile TEXT NOT NULL,
   name TEXT NOT NULL,
+  sms_gender TEXT CHECK (sms_gender IN ('male', 'female', 'unknown')),
   sent_at TEXT,
   closed INTEGER NOT NULL DEFAULT 0
 );

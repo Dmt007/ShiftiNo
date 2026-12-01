@@ -64,6 +64,13 @@ class Database:
                   AND report_mobile_for_sms(w.mobile) IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM deactivation_notices n WHERE n.mobile=report_mobile_for_sms(w.mobile))
                 ORDER BY w.sent_at DESC,w.rowid DESC""")
+            self.conn.execute("""UPDATE deactivation_notices AS n SET sms_gender=(
+                SELECT COALESCE(w.sms_gender,u.gender) FROM warning_recipients w
+                LEFT JOIN users u ON u.source_user_id=w.source_user_id
+                WHERE report_mobile_for_sms(w.mobile)=n.mobile AND w.sent_at IS NOT NULL
+                  AND COALESCE(w.sms_gender,u.gender) IN ('male','female','unknown')
+                ORDER BY w.sent_at DESC,w.rowid DESC LIMIT 1)
+                WHERE n.sms_gender IS NULL""")
             self.conn.execute("""INSERT OR IGNORE INTO warning_dispatch_history
                 (batch_id, mobile, source_user_id, employee_code, sent_at)
                 SELECT batch_id, mobile, source_user_id, employee_code, sent_at
@@ -141,6 +148,9 @@ class Database:
                 "reserved_count": "INTEGER",
                 "sms_gender": "TEXT CHECK (sms_gender IN ('male', 'female', 'unknown'))",
                 "account_status": "TEXT CHECK (account_status IN ('manual_inactive', 'verified_inactive', 'verified_active'))",
+            },
+            "deactivation_notices": {
+                "sms_gender": "TEXT CHECK (sms_gender IN ('male', 'female', 'unknown'))",
             },
         }
         for table, columns in migrations.items():

@@ -32,7 +32,14 @@ ACCOUNT_STATUS_LABELS = {
     "verified_active": "Active · verified",
 }
 
-STYLE = """
+TABS_STYLE = """
+.warning-tabs{display:flex;flex-wrap:wrap;gap:5px;border-bottom:1px solid var(--line);margin-bottom:15px}
+.warning-tabs a{padding:10px 11px;color:var(--sidebar-ink);text-decoration:none;font-size:13px;font-weight:650;border-bottom:2px solid transparent}
+.warning-tabs a:hover{color:var(--accent-text);background:var(--accent-tint)}
+.warning-tabs a[aria-current]{color:var(--accent-text);border-color:var(--accent)}
+"""
+
+STYLE = TABS_STYLE + """
 .warning-builder,.warning-message{margin-bottom:12px;overflow:hidden}
 .warning-builder > summary,.warning-message > summary{padding:14px 16px;cursor:pointer;font-weight:700;letter-spacing:-.01em}
 .warning-builder > summary{display:flex;align-items:center;gap:12px;min-height:48px}
@@ -67,10 +74,6 @@ STYLE = """
 .warning-submit input[type=datetime-local]{width:220px}
 .warning-submit-actions{display:flex;flex-wrap:wrap;gap:8px}
 .warning-submit [hidden]{display:none}
-.warning-tabs{display:flex;gap:5px;border-bottom:1px solid var(--line);margin-bottom:15px}
-.warning-tabs a{padding:10px 11px;color:var(--sidebar-ink);text-decoration:none;font-size:13px;font-weight:650;border-bottom:2px solid transparent}
-.warning-tabs a:hover{color:var(--accent-text);background:var(--accent-tint)}
-.warning-tabs a[aria-current]{color:var(--accent-text);border-color:var(--accent)}
 .main:has(.monitor-view) h1{letter-spacing:normal}
 .monitor-view{line-height:1.55}
 .monitor-view .warning-tabs{margin-bottom:16px}
@@ -288,14 +291,16 @@ def warning_gender_cell(row: dict, batch_id: int) -> str:
 <button type="submit" aria-label="Save gender for {name}">Save</button></form>"""
 
 
-def warning_tabs(batch_id: int | None, monitoring: bool) -> str:
+def warning_tabs(batch_id: int | None, monitoring: bool, *, pool: bool = False) -> str:
     send_url = with_query(WARNING_PATH, {"batch": batch_id})
     monitor_url = with_query(WARNING_PATH, {"view": "monitor"})
+    deactivation_url = "/bulk-sms?campaign=deactivation-notice"
     current = ' aria-current="page"'
     return (
         '<nav class="warning-tabs" aria-label="Warning list">'
-        f'<a href="{send_url}"{"" if monitoring else current}>Send list</a>'
-        f'<a href="{monitor_url}"{current if monitoring else ""}>Monitoring</a></nav>'
+        f'<a href="{send_url}"{current if not monitoring and not pool else ""}>Send list</a>'
+        f'<a href="{monitor_url}"{current if monitoring else ""}>Monitoring</a>'
+        f'<a href="{deactivation_url}"{current if pool else ""}>Deactivation Pool</a></nav>'
     )
 
 
@@ -496,7 +501,7 @@ def warning_page(fields: dict, batches: list[dict], batch: dict | None, rows: li
             first_send = min(row["sent_at"][:10] for row in rows)
             today = datetime.now(TEHRAN).date().isoformat()
             sync_url = with_query(sync_url, {"date_from": first_send, "date_to": today})
-        actions = link("/bulk-sms?campaign=deactivation-notice", "Deactivation SMS pool") + link(sync_url, "Update data")
+        actions = link(sync_url, "Update data")
         return layout(WARNING_PATH, "Attendance warning monitoring", "", content, actions=actions,
                       style=STYLE, script=SCRIPT)
 

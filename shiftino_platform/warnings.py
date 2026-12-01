@@ -241,8 +241,9 @@ def update_warning_account(db: Database, batch_id: int, recipient_id: int, actio
         raise ValueError("Choose an account action.")
     key = (batch_id, recipient_id)
     with _ACCOUNT_ACTION_LOCK:
-        rows = db.rows("""SELECT employee_code, mobile, name FROM warning_recipients
-            WHERE batch_id=? AND rowid=? AND sent_at IS NOT NULL""", key)
+        rows = db.rows("""SELECT w.employee_code, w.mobile, w.name, COALESCE(w.sms_gender,u.gender) AS gender
+            FROM warning_recipients w LEFT JOIN users u ON u.source_user_id=w.source_user_id
+            WHERE w.batch_id=? AND w.rowid=? AND w.sent_at IS NOT NULL""", key)
         if not rows:
             raise ValueError("Choose a monitored recipient in this warning list.")
         code = (rows[0]["employee_code"] or "").strip()
@@ -260,8 +261,9 @@ def update_warning_account(db: Database, batch_id: int, recipient_id: int, actio
             if mobile and action == "activate":
                 conn.execute("UPDATE deactivation_notices SET closed=1 WHERE mobile=? AND closed=0", (mobile,))
             elif mobile:
-                conn.execute("INSERT OR IGNORE INTO deactivation_notices(mobile,name) VALUES (?,?)",
-                             (mobile, rows[0]["name"]))
+                gender = rows[0]["gender"] if rows[0]["gender"] in {"male", "female", "unknown"} else "unknown"
+                conn.execute("INSERT OR IGNORE INTO deactivation_notices(mobile,name,sms_gender) VALUES (?,?,?)",
+                             (mobile, rows[0]["name"], gender))
     finally:
         with _ACCOUNT_ACTION_LOCK:
             del _PENDING_ACCOUNTS[key]

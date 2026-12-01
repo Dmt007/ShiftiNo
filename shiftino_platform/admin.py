@@ -584,6 +584,18 @@ class Handler(BaseHTTPRequestHandler):
         if not self._same_origin_write():
             return self.send_json({"error": "Submit changes from the Shiftino panel."}, 403)
         parsed = urlparse(self.path)
+        if parsed.path == bulk_sms.NOTICE_GENDER_PATH:
+            try:
+                form = parse_qs(self.read_request_text())
+                notice_id = sqlite_id(form.get("notice", [""])[0], "Choose a pending notice.")
+                bulk_sms.update_notice_gender(self.db, notice_id, form.get("gender", [""])[0])
+            except (OSError, ValueError) as exc:
+                return self.send_body(bulk_sms.bulk_sms_page(bulk_sms.campaign_templates(self.db),
+                    {"campaign": bulk_sms.NOTICE}, str(exc), notices=bulk_sms.notice_rows(self.db)), 400)
+            self.send_response(303)
+            self.send_header("Location", with_query(bulk_sms.PATH, {"campaign": bulk_sms.NOTICE}))
+            self.end_headers()
+            return
         if parsed.path == bulk_sms.NOTICE_SENT_PATH:
             try:
                 form = parse_qs(self.read_request_text())

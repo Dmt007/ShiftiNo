@@ -129,6 +129,18 @@ class WarningMonitoringTests(TestCase):
         self.assertEqual(bulk_sms.campaign_templates(self.db)[bulk_sms.NOTICE], bulk_sms.DEACTIVATION)
         self.assertIn("{Name}", bulk_sms.DEACTIVATION)
 
+    @patch("shiftino_platform.warnings.CdpClient")
+    def test_notice_keeps_warning_gender_and_backfills_existing_notice(self, _client):
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE warning_recipients SET sms_gender='female'")
+        identity = warning_recipients(self.db, 1)[0]["recipient_id"]
+        update_warning_account(self.db, 1, identity, "mark_inactive")
+        self.assertEqual(bulk_sms.notice_rows(self.db)[0]["name"], "خانم Test recipient")
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE deactivation_notices SET sms_gender=NULL")
+        self.db.init()
+        self.assertEqual(bulk_sms.notice_rows(self.db)[0]["gender"], "female")
+
     def test_monitor_filters_and_history_links(self):
         examples = (("Threshold reached", "manual_inactive"), ("Threshold reached", "verified_inactive"),
                     ("Watching", "verified_active"), ("No shifts yet", None))

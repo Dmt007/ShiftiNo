@@ -13,6 +13,8 @@ from .keys import mobile_for_sms
 from .panel_ui import layout, table
 from .report_dimensions import TEHRAN
 from .sources import SourceError
+from .warnings import warning_sms_values
+from .warning_views import TABS_STYLE, warning_tabs
 from .xlsx_export import write_sheet
 
 
@@ -20,6 +22,8 @@ PATH = "/bulk-sms"
 TEMPLATE_PATH = PATH + "/template"
 NOTICE = "deactivation-notice"
 NOTICE_SENT_PATH = PATH + "/record-deactivation-sms"
+NOTICE_GENDER_PATH = PATH + "/deactivation-gender"
+GENDERS = {"male": "Male", "female": "Female", "unknown": "Unknown"}
 CAMPAIGNS = {"black-friday-bonus": "Black Friday bonus announcement", "black-friday-reminder": "Black Friday bonus reminder",
              NOTICE: "Account deactivation notice"}
 PARAMETERS = ("bonus_value", "period_start", "period_end", "shift_presence_count")
@@ -51,9 +55,20 @@ DEACTIVATION = """همکار شیفتینو،
 
 def notice_rows(db: Database, *, pending_only: bool = False) -> list[dict]:
     condition = "closed=0 AND sent_at IS NULL" if pending_only else "closed=0 OR sent_at IS NOT NULL"
-    return db.rows(f"""SELECT id,mobile,name,sent_at,CASE WHEN sent_at IS NULL THEN 'Pending' ELSE 'Sent' END AS status,
+    rows = db.rows(f"""SELECT id,mobile,name,sms_gender AS gender,sent_at,CASE WHEN sent_at IS NULL THEN 'Pending' ELSE 'Sent' END AS status,
         CASE WHEN sent_at IS NULL THEN id END AS notice_id FROM deactivation_notices
         WHERE {condition} ORDER BY sent_at IS NOT NULL, id DESC""")
+    return [warning_sms_values(row) for row in rows]
+
+
+def update_notice_gender(db: Database, notice_id: int, gender: str) -> None:
+    if gender not in GENDERS:
+        raise ValueError("Choose Male, Female, or Unknown.")
+    with db.transaction(immediate=True) as conn:
+        changed = conn.execute("""UPDATE deactivation_notices SET sms_gender=?
+            WHERE id=? AND closed=0 AND sent_at IS NULL""", (gender, notice_id))
+        if not changed.rowcount:
+            raise ValueError("This notice is no longer pending.")
 
 
 def record_notices(db: Database, ids: list[int]) -> None:
@@ -167,6 +182,8 @@ def campaign_workbook(mobiles: list[str], parameters: dict) -> Workbook:
 
 def bulk_sms_page(templates: dict[str, str], fields: dict | None = None, error: str = "", *, notices: list[dict] | None = None) -> str:
     fields = fields or {}
+    notices = notices or []
+    example_name = notices[0]["name"] if notices else "{Name}"
     campaign = fields.get("campaign")
     if campaign not in CAMPAIGNS:
         campaign = "black-friday-bonus"
@@ -181,7 +198,8 @@ def bulk_sms_page(templates: dict[str, str], fields: dict | None = None, error: 
     is_notice = campaign == NOTICE
     bonus_attrs = " hidden disabled" if is_notice else ""
     reservation_attrs = "" if campaign == "black-friday-bonus" else " hidden disabled"
-    content = f"""<div class="sms-layout"><section class="panel">
+    content = f"""<div class="deactivation-tabs"{"" if is_notice else " hidden"}>{warning_tabs(None, False, pool=True)}</div>
+    <div class="sms-layout"><section class="panel">
     <header class="section-heading"><h2>Campaign settings</h2></header>
     <form class="filters sms-form" method="post" action="{PATH}">
     <label class="sms-wide">Campaign<select name="campaign">{options}</select></label>
@@ -200,20 +218,29 @@ def bulk_sms_page(templates: dict[str, str], fields: dict | None = None, error: 
     <input type="hidden" name="campaign" value="{campaign}">
     <label>Message template<textarea name="message" rows="7" dir="rtl" lang="fa" required>{escape(templates[campaign])}</textarea></label>
     <div class="sms-parameters">Parameters: <span class="bonus-tokens"{' hidden' if is_notice else ''}>{' · '.join('<code>{' + key + '}</code>' for key in PARAMETERS)}</span>
-    <code class="name-token"{'' if is_notice else ' hidden'}>{{Name}}</code>
+    <code class="name-token" data-example="{escape(example_name)}"{'' if is_notice else ' hidden'}>{{Name}}</code>
     <span class="reservation-tokens"{' hidden' if reservation_attrs else ''}> · {' · '.join('<code>{' + key + '}</code>' for key in RESERVATION_PARAMETERS)}</span></div>
     <button class="button" type="submit">Save template</button>
     <span class="sms-feedback" role="status"></span></form></details></section></div>"""
-    notices = notices or []
     pending = sum(row["status"] == "Pending" for row in notices)
+    def gender_cell(row: dict) -> str:
+        gender = row.get("gender") or "unknown"
+        if row["status"] == "Sent":
+            return GENDERS.get(gender, "Unknown")
+        options = "".join(f'<option value="{key}"{" selected" if key == gender else ""}>{value}</option>'
+                          for key, value in GENDERS.items())
+        return (f'<form class="notice-gender" method="post" action="{NOTICE_GENDER_PATH}">'
+                f'<input type="hidden" name="notice" value="{row["id"]}">'
+                f'<select name="gender" aria-label="Gender for {escape(row["name"])}">{options}</select>'
+                '<button>Save</button></form>')
     controls = (f'<form id="record-notices" method="post" action="{NOTICE_SENT_PATH}">'
                 '<button class="button">Mark selected as sent</button></form>') if pending else ""
     pool = table(f"Deactivation SMS pool · {pending} pending", notices,
-                 {"name": "Person", "mobile": "Mobile", "status": "SMS status", "sent_at": "Recorded sent (Tehran)"},
+                 {"name": "Person / SMS name", "gender": "Gender", "mobile": "Mobile", "status": "SMS status", "sent_at": "Recorded sent (Tehran)"},
                  actions=controls, selection="notice_id" if pending else "", selection_form="record-notices",
-                 empty="Accounts marked inactive in monitoring will appear here.")
+                 empty="Accounts marked inactive in monitoring will appear here.", render_cells={"gender": gender_cell})
     content += f'<div class="sms-pool"{"" if is_notice else " hidden"}>{pool}</div>'
-    return layout(PATH, "Bulk SMS", "", content, style=STYLE, script=SCRIPT)
+    return layout(PATH, "Bulk SMS", "", content, style=TABS_STYLE + STYLE, script=SCRIPT)
 
 
 STYLE = """
@@ -227,6 +254,9 @@ STYLE = """
 .sms-reservation legend{padding:0 6px 0 0;font-weight:650}.sms-reservation div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.sms-reservation label:first-child{grid-column:1/-1}
 .bonus-inputs{border:0;padding:0;margin:0;min-width:0}.bonus-inputs>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .sms-pool{margin-top:16px}
+.notice-gender{display:flex;align-items:center;gap:6px;margin:0}
+.notice-gender select{padding:6px;background:var(--field);color:var(--ink);border:1px solid var(--field-border);border-radius:6px}
+.notice-gender button{min-height:32px;padding:4px 8px}
 .sms-editor{border-top:1px solid var(--line);padding:12px 18px}
 .sms-editor summary{cursor:pointer;color:var(--accent-text);font-weight:650}
 .sms-editor form,.sms-editor label{display:grid;gap:8px}.sms-editor form{padding:12px 0;justify-items:start}
@@ -245,6 +275,7 @@ const saveStatus = editor.querySelector('[role=status]');
 const drafts = new Map();
 function previewMessage() {
     preview.textContent = message.value.replace(/\{(\w+)\}/g, (token, key) => {
+        if (key === 'Name') return document.querySelector('.name-token').dataset.example;
         const field = form.elements.namedItem(key);
         return field instanceof HTMLInputElement && !field.matches(':disabled') ? field.value.trim() || token : token;
     });
@@ -255,6 +286,7 @@ function selectTemplate() {
     const bonus = form.querySelector('.bonus-inputs');
     bonus.disabled = bonus.hidden = notice;
     document.querySelector('.sms-pool').hidden = !notice;
+    document.querySelector('.deactivation-tabs').hidden = !notice;
     document.querySelector('.name-token').hidden = !notice;
     document.querySelector('.bonus-tokens').hidden = notice;
     form.querySelector('.sms-audience').textContent = notice ? 'Recipients: pending deactivation notices.' : 'Recipients: active users in the live Shiftino directory.';

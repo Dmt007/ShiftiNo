@@ -79,3 +79,22 @@ class BulkSmsTests(TestCase):
         self.assertEqual(bulk_sms.notice_rows(db)[0]["status"], "Sent")
         with self.assertRaises(ValueError):
             bulk_sms.record_notices(db, [])
+
+    def test_notice_sms_name_uses_gender_once_and_pending_gender_is_editable(self):
+        db = Database(":memory:")
+        self.addCleanup(db.close)
+        db.init()
+        with db.transaction() as conn:
+            conn.executemany("INSERT INTO deactivation_notices(mobile,name,sms_gender) VALUES (?,?,?)",
+                             [("09120000001", "خانم بهار", "female"), ("09120000002", "علی", "male"),
+                              ("09120000003", "ناشناس", "unknown")])
+        rows = bulk_sms.notice_rows(db)
+        self.assertEqual({r["name"] for r in rows}, {"خانم بهار", "آقای علی", "ناشناس"})
+        unknown = next(r for r in rows if r["gender"] == "unknown")
+        bulk_sms.update_notice_gender(db, unknown["id"], "female")
+        rows = bulk_sms.notice_rows(db, pending_only=True)
+        self.assertIn("خانم ناشناس", [r["name"] for r in rows])
+        self.assertIn(("09120000003", "خانم ناشناس"), list(bulk_sms.notice_workbook(rows).active.values))
+        bulk_sms.record_notices(db, [unknown["id"]])
+        with self.assertRaises(ValueError):
+            bulk_sms.update_notice_gender(db, unknown["id"], "male")
