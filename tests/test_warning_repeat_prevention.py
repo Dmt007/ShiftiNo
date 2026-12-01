@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime
 from html.parser import HTMLParser
 from unittest import TestCase
@@ -40,11 +41,12 @@ class WarningRepeatPreventionTests(TestCase):
             settings = warning_settings({})
             self.assertEqual((settings.date_from, settings.date_to), ("2026-11-10", "2026-11-30"))
             self.assertEqual((settings.reservation_unit, settings.minimum_bookings,
-                              settings.absence_threshold_bp, settings.additional_absences), ("shifts", 3, 4000, 2))
+                              settings.absence_threshold_bp, settings.additional_absences), ("shifts", 3, 4000, 1))
+            self.assertEqual(warning_settings({"additional_absences": "2"}).additional_absences, 1)
             old = warning_settings({"date_from": "2026-11-01", "date_to": "2026-11-07",
                                     "reservation_unit": "days", "minimum_bookings": "7",
-                                    "absence_percent": "50", "additional_absences": "1"})
-            batch_id = prepare_warning_batch(self.db, old, [self.alex])
+                                    "absence_percent": "50"})
+            batch_id = prepare_warning_batch(self.db, replace(old, additional_absences=2), [self.alex])
             batch = self.db.rows("SELECT *,1 AS recipient_count,0 AS sent_count FROM warning_batches WHERE id=?", (batch_id,))[0]
             page = warning_page({}, [batch], batch, warning_recipients(self.db, batch_id))
 
@@ -62,9 +64,10 @@ class WarningRepeatPreventionTests(TestCase):
         self.assertEqual({key: inputs.values[key] for key in
                          ("date_from", "date_to", "minimum_bookings", "absence_percent", "additional_absences")},
                          {"date_from": "2026-11-10", "date_to": "2026-11-30", "minimum_bookings": "3",
-                          "absence_percent": "40", "additional_absences": "2"})
+                          "absence_percent": "40", "additional_absences": "1"})
         self.assertIn('value="shifts" selected', page)
-        self.assertEqual(self.db.scalar("SELECT additional_absences FROM warning_batches WHERE id=?", (batch_id,)), 1)
+        self.assertIn('name="additional_absences" type="number" value="1" readonly', page)
+        self.assertEqual(self.db.scalar("SELECT additional_absences FROM warning_batches WHERE id=?", (batch_id,)), 2)
 
     def test_saved_lists_recheck_history_and_record_only_eligible_rows(self):
         original = self.prepare(5, self.alex)

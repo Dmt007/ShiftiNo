@@ -4,7 +4,7 @@ from html import escape
 from .panel_ui import layout, link, stats, table, with_query
 from .report_dimensions import TEHRAN
 from .warnings import (
-    DEFAULT_ABSENCE_PERCENT, DEFAULT_MINIMUM_BOOKINGS, DEFAULT_RESERVATION_UNIT, DEFAULT_ADDITIONAL_ABSENCES,
+    DEFAULT_ABSENCE_PERCENT, DEFAULT_MINIMUM_BOOKINGS, DEFAULT_RESERVATION_UNIT, WARNING_ADDITIONAL_ABSENCES,
     LEGACY_SMS_MESSAGE, MAX_TEMPLATE_LENGTH, SMS_MESSAGE, warning_date_range,
     WARNING_EXPORT, WARNING_PATH, WARNING_TEMPLATE_EXPORT, render_warning_message, warning_test_row,
 )
@@ -439,7 +439,7 @@ def warning_page(fields: dict, batches: list[dict], batch: dict | None, rows: li
 </select></label>
 <label>Minimum booked<input name="minimum_bookings" type="number" value="{field('minimum_bookings', DEFAULT_MINIMUM_BOOKINGS)}" min="1" max="999999" required></label>
 <label>Absence rate above (%)<input name="absence_percent" type="number" value="{field('absence_percent', DEFAULT_ABSENCE_PERCENT)}" min="0" max="100" step="0.01" required></label>
-<label>Further absences (n)<input name="additional_absences" type="number" value="{field('additional_absences', DEFAULT_ADDITIONAL_ABSENCES)}" min="1" max="999" required></label>
+<label>Further absences (n)<input name="additional_absences" type="number" value="{WARNING_ADDITIONAL_ABSENCES}" readonly></label>
 </div>
 <p class="warning-hint">Absence rate is the share of booked shifts marked absent.</p>
 </section>

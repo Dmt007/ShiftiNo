@@ -28,7 +28,7 @@ WARNING_WORKBOOK = Path(__file__).with_name("assets") / "shiftino-warning-sms-te
 DEFAULT_MINIMUM_BOOKINGS = 3
 DEFAULT_ABSENCE_PERCENT = 40
 DEFAULT_RESERVATION_UNIT = "shifts"
-DEFAULT_ADDITIONAL_ABSENCES = 2
+WARNING_ADDITIONAL_ABSENCES = 1
 DEFAULT_LOOKBACK_DAYS = 21
 MAX_TEMPLATE_LENGTH = 4000
 SMS_COLUMNS = {"mobile": "mobile", "name": "Name", "period": "Period",
@@ -108,18 +108,16 @@ def warning_settings(fields: dict) -> WarningSettings:
         raise ValueError("Choose booked days or booked shifts.")
     try:
         minimum = int(fields.get("minimum_bookings", DEFAULT_MINIMUM_BOOKINGS))
-        additional = int(fields.get("additional_absences", DEFAULT_ADDITIONAL_ABSENCES))
     except (ValueError, TypeError):
-        raise ValueError("Enter whole numbers for bookings and further absences.") from None
+        raise ValueError("Enter a whole number for minimum bookings.") from None
     if not 1 <= minimum <= 999999:
         raise ValueError("Enter at least one booked day or shift, up to 999,999.")
-    if not 1 <= additional <= 999:
-        raise ValueError("Enter a further absence count from 1 to 999.")
     percent = str(fields.get("absence_percent", DEFAULT_ABSENCE_PERCENT)).strip().translate(ASCII_DIGITS)
     if not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,2})?", percent) or Decimal(percent) > 100:
         raise ValueError("Enter an absence rate from 0 to 100, with up to two decimal places.")
     message, period = warning_message(fields, date_from, date_to)
-    return WarningSettings(date_from, date_to, unit, minimum, int(Decimal(percent) * 100), additional, message, period)
+    return WarningSettings(date_from, date_to, unit, minimum, int(Decimal(percent) * 100),
+                           WARNING_ADDITIONAL_ABSENCES, message, period)
 
 
 def warning_candidates(people: list[dict], settings: WarningSettings) -> tuple[list[dict], int]:
