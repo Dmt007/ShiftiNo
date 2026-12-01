@@ -212,6 +212,16 @@ CREATE TABLE IF NOT EXISTS bulk_sms_templates (
   message TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS deactivation_notices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  mobile TEXT NOT NULL,
+  name TEXT NOT NULL,
+  sent_at TEXT,
+  closed INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_current_deactivation_notice
+  ON deactivation_notices(mobile) WHERE closed=0;
+
 CREATE TABLE IF NOT EXISTS warning_batches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   date_from TEXT NOT NULL,

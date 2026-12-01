@@ -1,4 +1,5 @@
 import re
+from datetime import datetime
 from decimal import Decimal
 from html import escape
 from io import BytesIO
@@ -9,14 +10,18 @@ from openpyxl.utils.exceptions import InvalidFileException
 
 from .db import Database
 from .keys import mobile_for_sms
-from .panel_ui import layout
+from .panel_ui import layout, table
+from .report_dimensions import TEHRAN
 from .sources import SourceError
 from .xlsx_export import write_sheet
 
 
 PATH = "/bulk-sms"
 TEMPLATE_PATH = PATH + "/template"
-CAMPAIGNS = {"black-friday-bonus": "Black Friday bonus announcement", "black-friday-reminder": "Black Friday bonus reminder"}
+NOTICE = "deactivation-notice"
+NOTICE_SENT_PATH = PATH + "/record-deactivation-sms"
+CAMPAIGNS = {"black-friday-bonus": "Black Friday bonus announcement", "black-friday-reminder": "Black Friday bonus reminder",
+             NOTICE: "Account deactivation notice"}
 PARAMETERS = ("bonus_value", "period_start", "period_end", "shift_presence_count")
 RESERVATION_PARAMETERS = ("reservation_day", "reservation_start_hour", "reservation_end_hour")
 ANNOUNCEMENT = """{bonus_value}  میلیون تومان پاداش!!!
@@ -37,8 +42,41 @@ https://shiftino.snappshop.ir/login
 باتشکر"""
 
 
+DEACTIVATION = """همکار شیفتینو،
+سلام {Name}،
+با توجه به رعایت‌نشدن موارد اعلام‌شده در اخطار قبلی، حساب کاربری شما غیرفعال شده است. لطفاً برای فعال‌سازی مجدد حساب کاربری، به واحد منابع انسانی مرکز مهرآباد جنوبی مراجعه فرمایید.
+باتشکر
+منابع انسانی اسنپ‌شاپ"""
+
+
+def notice_rows(db: Database, *, pending_only: bool = False) -> list[dict]:
+    condition = "closed=0 AND sent_at IS NULL" if pending_only else "closed=0 OR sent_at IS NOT NULL"
+    return db.rows(f"""SELECT id,mobile,name,sent_at,CASE WHEN sent_at IS NULL THEN 'Pending' ELSE 'Sent' END AS status,
+        CASE WHEN sent_at IS NULL THEN id END AS notice_id FROM deactivation_notices
+        WHERE {condition} ORDER BY sent_at IS NOT NULL, id DESC""")
+
+
+def record_notices(db: Database, ids: list[int]) -> None:
+    if not ids:
+        raise ValueError("Select the recipients whose SMS was sent.")
+    stamp = datetime.now(TEHRAN).strftime("%Y-%m-%d %H:%M:%S")
+    with db.transaction(immediate=True) as conn:
+        for notice_id in set(ids):
+            change = conn.execute("""UPDATE deactivation_notices SET sent_at=COALESCE(sent_at, ?)
+                WHERE id=? AND closed=0""", (stamp, notice_id))
+            if not change.rowcount:
+                raise ValueError("A selected notice is no longer current. Review the pool and try again.")
+
+
+def notice_workbook(rows: list[dict]) -> Workbook:
+    workbook = Workbook()
+    workbook.active.title = "Worksheet"
+    write_sheet(workbook.active, {"mobile": "mobile", "name": "Name"}, rows)
+    return workbook
+
+
 def campaign_templates(db: Database) -> dict[str, str]:
-    templates = {"black-friday-bonus": ANNOUNCEMENT, "black-friday-reminder": REMINDER}
+    templates = {"black-friday-bonus": ANNOUNCEMENT, "black-friday-reminder": REMINDER, NOTICE: DEACTIVATION}
     for row in db.rows("SELECT campaign, message FROM bulk_sms_templates"):
         if row["campaign"] in templates:
             templates[row["campaign"]] = row["message"]
@@ -50,7 +88,7 @@ def save_template(db: Database, campaign: str, message: str) -> None:
         raise ValueError("Choose a campaign.")
     if not message.strip():
         raise ValueError("Enter the SMS template.")
-    allowed = PARAMETERS + (RESERVATION_PARAMETERS if campaign == "black-friday-bonus" else ())
+    allowed = ("Name",) if campaign == NOTICE else PARAMETERS + (RESERVATION_PARAMETERS if campaign == "black-friday-bonus" else ())
     for token in re.findall(r"\{([^{}]*)\}", message):
         if token not in allowed:
             raise ValueError(f"Unknown parameter: {{{token}}}.")
@@ -127,7 +165,7 @@ def campaign_workbook(mobiles: list[str], parameters: dict) -> Workbook:
     return workbook
 
 
-def bulk_sms_page(templates: dict[str, str], fields: dict | None = None, error: str = "") -> str:
+def bulk_sms_page(templates: dict[str, str], fields: dict | None = None, error: str = "", *, notices: list[dict] | None = None) -> str:
     fields = fields or {}
     campaign = fields.get("campaign")
     if campaign not in CAMPAIGNS:
@@ -140,16 +178,19 @@ def bulk_sms_page(templates: dict[str, str], fields: dict | None = None, error: 
         return (f'<label>{label}<input required name="{key}" inputmode="{mode}" '
                 f'value="{escape(fields.get(key, ""))}" autocomplete="off"></label>')
 
+    is_notice = campaign == NOTICE
+    bonus_attrs = " hidden disabled" if is_notice else ""
     reservation_attrs = "" if campaign == "black-friday-bonus" else " hidden disabled"
     content = f"""<div class="sms-layout"><section class="panel">
     <header class="section-heading"><h2>Campaign settings</h2></header>
     <form class="filters sms-form" method="post" action="{PATH}">
     <label class="sms-wide">Campaign<select name="campaign">{options}</select></label>
-    {field("bonus_value", "Bonus (million tomans)", "decimal")}{field("shift_presence_count", "Minimum shifts attended")}
-    {field("period_start", "Start day in Azar")}{field("period_end", "End day in Azar")}
+    <fieldset class="sms-wide bonus-inputs"{bonus_attrs}><div>{field("bonus_value", "Bonus (million tomans)", "decimal")}{field("shift_presence_count", "Minimum shifts attended")}
+    {field("period_start", "Start day in Azar")}{field("period_end", "End day in Azar")}</div></fieldset>
     <fieldset class="sms-wide sms-reservation"{reservation_attrs}><legend>Reservation window</legend>
     <div>{field("reservation_day", "Reservation day", "text")}
     {field("reservation_start_hour", "Start time (24h)", "text")}{field("reservation_end_hour", "End time (24h)", "text")}</div></fieldset>
+    <p class="sms-wide sms-feedback sms-audience">{'Recipients: pending deactivation notices.' if is_notice else 'Recipients: active users in the live Shiftino directory.'}</p>
     <div class="sms-wide"><button class="button primary">Download Excel</button></div>
     <p class="sms-wide sms-feedback" role="status">{escape(error)}</p></form></section>
     <section class="panel"><header class="section-heading"><h2>SMS preview</h2><span class="sms-campaign">{CAMPAIGNS[campaign]}</span></header>
@@ -158,12 +199,21 @@ def bulk_sms_page(templates: dict[str, str], fields: dict | None = None, error: 
     <form method="post" action="{TEMPLATE_PATH}">
     <input type="hidden" name="campaign" value="{campaign}">
     <label>Message template<textarea name="message" rows="7" dir="rtl" lang="fa" required>{escape(templates[campaign])}</textarea></label>
-    <div class="sms-parameters">Parameters: {' · '.join('<code>{' + key + '}</code>' for key in PARAMETERS)}
+    <div class="sms-parameters">Parameters: <span class="bonus-tokens"{' hidden' if is_notice else ''}>{' · '.join('<code>{' + key + '}</code>' for key in PARAMETERS)}</span>
+    <code class="name-token"{'' if is_notice else ' hidden'}>{{Name}}</code>
     <span class="reservation-tokens"{' hidden' if reservation_attrs else ''}> · {' · '.join('<code>{' + key + '}</code>' for key in RESERVATION_PARAMETERS)}</span></div>
     <button class="button" type="submit">Save template</button>
     <span class="sms-feedback" role="status"></span></form></details></section></div>"""
-    return layout(PATH, "Bulk SMS", "Export one row per valid mobile number from the live Shiftino active-user directory.",
-                  content, style=STYLE, script=SCRIPT)
+    notices = notices or []
+    pending = sum(row["status"] == "Pending" for row in notices)
+    controls = (f'<form id="record-notices" method="post" action="{NOTICE_SENT_PATH}">'
+                '<button class="button">Mark selected as sent</button></form>') if pending else ""
+    pool = table(f"Deactivation SMS pool · {pending} pending", notices,
+                 {"name": "Person", "mobile": "Mobile", "status": "SMS status", "sent_at": "Recorded sent (Tehran)"},
+                 actions=controls, selection="notice_id" if pending else "", selection_form="record-notices",
+                 empty="Accounts marked inactive in monitoring will appear here.")
+    content += f'<div class="sms-pool"{"" if is_notice else " hidden"}>{pool}</div>'
+    return layout(PATH, "Bulk SMS", "", content, style=STYLE, script=SCRIPT)
 
 
 STYLE = """
@@ -175,6 +225,8 @@ STYLE = """
 .sms-campaign,.sms-parameters{font-size:12px;color:var(--muted)}
 .sms-reservation{margin:0;padding:10px 0 0;border:0;border-top:1px solid var(--line);min-width:0}
 .sms-reservation legend{padding:0 6px 0 0;font-weight:650}.sms-reservation div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.sms-reservation label:first-child{grid-column:1/-1}
+.bonus-inputs{border:0;padding:0;margin:0;min-width:0}.bonus-inputs>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.sms-pool{margin-top:16px}
 .sms-editor{border-top:1px solid var(--line);padding:12px 18px}
 .sms-editor summary{cursor:pointer;color:var(--accent-text);font-weight:650}
 .sms-editor form,.sms-editor label{display:grid;gap:8px}.sms-editor form{padding:12px 0;justify-items:start}
@@ -199,6 +251,14 @@ function previewMessage() {
 }
 function selectTemplate() {
     const option = campaignSelect.selectedOptions[0];
+    const notice = option.value === 'deactivation-notice';
+    const bonus = form.querySelector('.bonus-inputs');
+    bonus.disabled = bonus.hidden = notice;
+    document.querySelector('.sms-pool').hidden = !notice;
+    document.querySelector('.name-token').hidden = !notice;
+    document.querySelector('.bonus-tokens').hidden = notice;
+    form.querySelector('.sms-audience').textContent = notice ? 'Recipients: pending deactivation notices.' : 'Recipients: active users in the live Shiftino directory.';
+    form.querySelector('.sms-wide button').textContent = notice ? 'Download pending notices' : 'Download Excel';
     const reservation = form.querySelector('.sms-reservation');
     reservation.hidden = reservation.disabled = option.value !== 'black-friday-bonus';
     document.querySelector('.reservation-tokens').hidden = reservation.hidden;
@@ -235,6 +295,21 @@ editor.addEventListener('submit', async event => {
 });
 form.addEventListener('input', previewMessage);
 selectTemplate();
+const noticeSelection = document.querySelector('.sms-pool input[data-select-all]');
+if (noticeSelection) {
+    const notices = [...document.querySelectorAll('.sms-pool input[name=notice_id]')];
+    const syncNotices = () => {
+        const selected = notices.filter(input => input.checked).length;
+        noticeSelection.checked = selected === notices.length && notices.length > 0;
+        noticeSelection.indeterminate = selected > 0 && selected < notices.length;
+    };
+    noticeSelection.addEventListener('change', () => {
+        notices.forEach(input => { input.checked = noticeSelection.checked; });
+        syncNotices();
+    });
+    notices.forEach(input => input.addEventListener('change', syncNotices));
+    syncNotices();
+}
 form.addEventListener('submit', async event => {
     event.preventDefault();
     const feedback = form.querySelector('[role=status]');
@@ -242,7 +317,8 @@ form.addEventListener('submit', async event => {
     if (button.disabled) return;
     const body = new URLSearchParams(new FormData(form));
     button.disabled = true;
-    feedback.textContent = 'Reading active users from Shiftino. Sign in to the Shiftino Chrome window if prompted.';
+    feedback.textContent = campaignSelect.value === 'deactivation-notice' ? 'Preparing pending notices…' :
+        'Reading active users from Shiftino. Sign in to the Shiftino Chrome window if prompted.';
     try {
         const response = await fetch(form.action, {method: 'POST', body, headers: {Accept: 'application/json'}});
         if (!response.ok) {

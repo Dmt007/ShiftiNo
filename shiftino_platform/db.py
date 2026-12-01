@@ -58,6 +58,12 @@ class Database:
             self.conn.executescript(schema)
             self._migrate_warning_batches(schema)
             self._migrate_existing_schema()
+            self.conn.execute("""INSERT OR IGNORE INTO deactivation_notices(mobile,name)
+                SELECT report_mobile_for_sms(w.mobile),w.name FROM warning_recipients w
+                WHERE w.sent_at IS NOT NULL AND w.account_status IN ('manual_inactive','verified_inactive')
+                  AND report_mobile_for_sms(w.mobile) IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM deactivation_notices n WHERE n.mobile=report_mobile_for_sms(w.mobile))
+                ORDER BY w.sent_at DESC,w.rowid DESC""")
             self.conn.execute("""INSERT OR IGNORE INTO warning_dispatch_history
                 (batch_id, mobile, source_user_id, employee_code, sent_at)
                 SELECT batch_id, mobile, source_user_id, employee_code, sent_at

@@ -74,11 +74,6 @@ STYLE = """
 .main:has(.monitor-view) h1{letter-spacing:normal}
 .monitor-view{line-height:1.55}
 .monitor-view .warning-tabs{margin-bottom:16px}
-.monitor-batch{margin-bottom:12px}
-.monitor-batch > summary{cursor:pointer;padding:9px 16px;color:var(--sidebar-ink);font-size:13px}
-.monitor-batch > summary bdi{display:inline-block;margin:0 10px;color:var(--muted);font-variant-numeric:tabular-nums}
-.monitor-batch .warning-history-wrap{margin:0;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent}
-.monitor-batch .warning-history label,.monitor-batch .warning-history select{max-width:100%;min-width:0}
 .monitor-view .stat-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .monitor-view .stat{padding:12px 16px}
 .monitor-view .stat dd{margin-top:5px;font-size:28px}
@@ -293,9 +288,9 @@ def warning_gender_cell(row: dict, batch_id: int) -> str:
 <button type="submit" aria-label="Save gender for {name}">Save</button></form>"""
 
 
-def warning_tabs(batch_id: int, monitoring: bool) -> str:
+def warning_tabs(batch_id: int | None, monitoring: bool) -> str:
     send_url = with_query(WARNING_PATH, {"batch": batch_id})
-    monitor_url = escape(with_query(WARNING_PATH, {"batch": batch_id, "view": "monitor"}))
+    monitor_url = with_query(WARNING_PATH, {"view": "monitor"})
     current = ' aria-current="page"'
     return (
         '<nav class="warning-tabs" aria-label="Warning list">'
@@ -304,25 +299,25 @@ def warning_tabs(batch_id: int, monitoring: bool) -> str:
     )
 
 
-def warning_monitoring(batch: dict, rows: list[dict], fields: dict,
+def warning_monitoring(rows: list[dict], fields: dict,
                        recipient: dict | None, shifts: list[dict]) -> str:
     summary = stats((
         ("Monitored recipients", len(rows), "info"),
         ("With absences since warning", sum(row["absent_after"] > 0 for row in rows), "neutral"),
         ("Threshold reached", sum(row["absences_left"] == 0 for row in rows), "warn"),
     ))
-    threshold = batch["additional_absences"]
-    unit = "absence" if threshold == 1 else "absences"
-    criteria = (f'<p class="overview-notes">Counts booked shifts starting at or after the SMS send time. '
-                f'This batch reaches its threshold at {threshold} {unit}.</p>')
-    query = {"batch": batch["id"], "view": "monitor"}
-    accounts = {"inactive": "All inactive accounts", **ACCOUNT_STATUS_LABELS, "unrecorded": "Not recorded"}
+    criteria = ('<p class="overview-notes">All warning batches. Recipients who reached their batch threshold '
+                'without a recorded deactivation appear first.</p>')
+    query = {"view": "monitor"}
+    accounts = {"not-inactive": "No recorded deactivation", "inactive": "All inactive accounts",
+                **ACCOUNT_STATUS_LABELS, "unrecorded": "Not recorded"}
     status = fields.get("status", "Threshold reached" if fields.get("threshold") == "1" else "")
     status = status if status in FOLLOW_UP_STATUSES else ""
     account = fields.get("account", "")
     account = account if account in accounts else ""
     selected_query = {**query, "status": status, "account": account}
-    account_states = {"manual_inactive", "verified_inactive"} if account == "inactive" else {account}
+    account_states = {"inactive": {"manual_inactive", "verified_inactive"},
+                      "not-inactive": {"unrecorded", "verified_active"}}.get(account, {account})
     visible_rows = [row for row in rows if (not status or row["status"] == status)
                     and (not account or (row.get("account_status") or "unrecorded") in account_states)]
 
@@ -335,7 +330,7 @@ def warning_monitoring(batch: dict, rows: list[dict], fields: dict,
     reset = link(with_query(WARNING_PATH, query), "Clear filters") if status or account else ""
     filters = (
         f'<div class="monitor-toolbar"><form class="filters warning-monitor-filters" method="get" action="{WARNING_PATH}" aria-label="Filter recipients">'
-        f'<input type="hidden" name="batch" value="{batch["id"]}"><input type="hidden" name="view" value="monitor">'
+        '<input type="hidden" name="view" value="monitor">'
         f'<label>Follow-up status<select name="status">{options(((s, s) for s in FOLLOW_UP_STATUSES), status)}</select></label>'
         f'<label>Account status<select name="account">{options(accounts.items(), account)}</select></label>'
         f'<button class="button primary">Apply filters</button>{reset}</form>'
@@ -353,7 +348,7 @@ def warning_monitoring(batch: dict, rows: list[dict], fields: dict,
         state = row["status"]
         tone = {"Watching": "info", "Threshold reached": "warn"}.get(state, "neutral")
         return (f'<div class="monitor-follow"><span class="tag {tone}">{escape(state)}</span>'
-                f'<span class="monitor-meta">Absences left: {row["absences_left"]}</span></div>')
+                f'<span class="monitor-meta">Batch {row["batch_id"]} · Absences left: {row["absences_left"]}</span></div>')
 
     def metric_cell(row: dict, key: str) -> str:
         value = row.get(key, 0)
@@ -381,14 +376,15 @@ def warning_monitoring(batch: dict, rows: list[dict], fields: dict,
             label = (label + " · " if label else "") + "Missing employee code"
         if status not in {"manual_inactive", "verified_inactive"}:
             buttons.append('<button class="button" name="action" value="mark_inactive">Mark as already deactivated</button>')
-        hidden = {**selected_query, "account_recipient": identity, "recipient": fields.get("recipient")}
+        hidden = {**selected_query, "batch": row["batch_id"], "account_recipient": identity, "recipient": fields.get("recipient")}
         inputs = "".join(f'<input type="hidden" name="{key}" value="{escape(str(value))}">'
                          for key, value in hidden.items() if value)
         menu = (f'<details><summary aria-label="Account actions for {person}">Account actions</summary>'
                 f'<div class="warning-account-actions">{"".join(buttons)}</div></details>') if buttons else ""
+        notice = f'<span class="monitor-meta">Deactivation SMS: {row["notice_status"]}</span>' if row.get("notice_status") else ""
         return (f'<form id="warning-account-{identity}" class="warning-account" method="post" '
                 f'action="{WARNING_PATH}" data-person="{person}" aria-label="Account for {person}">{inputs}'
-                f'<output class="warning-account-output" data-state="{escape(status or "")}">{label}</output>{menu}</form>')
+                f'<output class="warning-account-output" data-state="{escape(status or "")}">{label}</output>{notice}{menu}</form>')
 
     empty = "No recipients match the selected filters." if rows else "Record an SMS send in the Send list to start monitoring."
     cells = {key: (lambda row, k=key: metric_cell(row, k)) for key in ("booked_after", "present_after", "absent_after", "unresolved_after")}
@@ -461,7 +457,7 @@ def warning_page(fields: dict, batches: list[dict], batch: dict | None, rows: li
 </div>
 </form></details>"""
     history = ""
-    if batches:
+    if batches and not monitoring:
         options = []
         for item in batches:
             selected = " selected" if batch and item["id"] == batch["id"] else ""
@@ -491,18 +487,17 @@ def warning_page(fields: dict, batches: list[dict], batch: dict | None, rows: li
         notice += '<p class="overview-notes" role="status">SMS template saved.</p>'
     if fields.get("deleted") == "1":
         notice += '<p class="overview-notes" role="status">Warning list deleted.</p>'
-    if monitoring and batch:
-        batch_control = (f'<details class="panel monitor-batch"><summary>Select batch · Batch {batch["id"]}'
-                        f' <bdi dir="ltr">{escape(batch["date_from"])} — {escape(batch["date_to"])}</bdi></summary>{history}</details>')
-        content = '<section class="monitor-view">' + notice + warning_tabs(batch["id"], monitoring) + batch_control
-        content += warning_monitoring(batch, rows, fields, monitored_recipient, shift_history or [])
+    if monitoring:
+        content = '<section class="monitor-view">' + notice + warning_tabs(batch["id"] if batch else None, monitoring)
+        content += warning_monitoring(rows, fields, monitored_recipient, shift_history or [])
         content += "</section>"
         sync_url = "/sync"
         if rows:
             first_send = min(row["sent_at"][:10] for row in rows)
             today = datetime.now(TEHRAN).date().isoformat()
             sync_url = with_query(sync_url, {"date_from": first_send, "date_to": today})
-        return layout(WARNING_PATH, "Attendance warning monitoring", "", content, actions=link(sync_url, "Update data"),
+        actions = link("/bulk-sms?campaign=deactivation-notice", "Deactivation SMS pool") + link(sync_url, "Update data")
+        return layout(WARNING_PATH, "Attendance warning monitoring", "", content, actions=actions,
                       style=STYLE, script=SCRIPT)
 
     content = notice + form + history

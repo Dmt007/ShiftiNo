@@ -232,7 +232,7 @@ def update_warning_message(db: Database, batch_id: int, fields: dict) -> None:
 
 
 _ACCOUNT_ACTION_LOCK = threading.Lock()
-_PENDING_ACCOUNTS: dict[tuple[int, int], str] = {}
+_PENDING_ACCOUNTS: dict[tuple[int, int], tuple[str, str | None]] = {}
 
 
 def update_warning_account(db: Database, batch_id: int, recipient_id: int, action: str) -> None:
@@ -241,20 +241,27 @@ def update_warning_account(db: Database, batch_id: int, recipient_id: int, actio
         raise ValueError("Choose an account action.")
     key = (batch_id, recipient_id)
     with _ACCOUNT_ACTION_LOCK:
-        rows = db.rows("""SELECT employee_code FROM warning_recipients
+        rows = db.rows("""SELECT employee_code, mobile, name FROM warning_recipients
             WHERE batch_id=? AND rowid=? AND sent_at IS NOT NULL""", key)
         if not rows:
             raise ValueError("Choose a monitored recipient in this warning list.")
         code = (rows[0]["employee_code"] or "").strip()
-        if key in _PENDING_ACCOUNTS or (code and code.upper() in _PENDING_ACCOUNTS.values()):
+        mobile = mobile_for_sms(rows[0]["mobile"])
+        if key in _PENDING_ACCOUNTS or any((code and code.upper() == other_code) or (mobile and mobile == other_mobile)
+                                           for other_code, other_mobile in _PENDING_ACCOUNTS.values()):
             raise ValueError("An account change is already in progress for this person.")
-        _PENDING_ACCOUNTS[key] = code.upper()
+        _PENDING_ACCOUNTS[key] = code.upper(), mobile
     try:
         if action != "mark_inactive":
             CdpClient().set_user_active(code, action == "activate")
         with db.transaction(immediate=True) as conn:
-            conn.execute("UPDATE warning_recipients SET account_status=? WHERE batch_id=? AND rowid=?",
-                         (statuses[action], *key))
+            conn.execute("""UPDATE warning_recipients SET account_status=? WHERE sent_at IS NOT NULL
+                AND (rowid=? OR report_mobile_for_sms(mobile)=?)""", (statuses[action], recipient_id, mobile))
+            if mobile and action == "activate":
+                conn.execute("UPDATE deactivation_notices SET closed=1 WHERE mobile=? AND closed=0", (mobile,))
+            elif mobile:
+                conn.execute("INSERT OR IGNORE INTO deactivation_notices(mobile,name) VALUES (?,?)",
+                             (mobile, rows[0]["name"]))
     finally:
         with _ACCOUNT_ACTION_LOCK:
             del _PENDING_ACCOUNTS[key]
@@ -350,19 +357,19 @@ def warning_recipients(db: Database, batch_id: int) -> list[dict]:
 WARNING_SHIFT_OUTCOMES_SQL = f"""WITH report_window AS (
         SELECT ? AS batch_id, ? AS recipient_id, report_tehran_wall_time(?) AS as_of
     ), monitored AS (
-        SELECT w.mobile, w.source_user_id, w.employee_code, report_tehran_wall_time(w.sent_at) AS sent_at
+        SELECT w.rowid AS recipient_id, w.mobile, w.source_user_id, w.employee_code, report_tehran_wall_time(w.sent_at) AS sent_at
         FROM warning_recipients w CROSS JOIN report_window bounds
-        WHERE w.batch_id=bounds.batch_id AND w.sent_at IS NOT NULL
+        WHERE (bounds.batch_id IS NULL OR w.batch_id=bounds.batch_id) AND w.sent_at IS NOT NULL
           AND (bounds.recipient_id IS NULL OR w.rowid=bounds.recipient_id)
     ), recipient_users AS (
-        SELECT mobile, sent_at, source_user_id FROM monitored
+        SELECT recipient_id, mobile, sent_at, source_user_id FROM monitored
         UNION ALL
-        SELECT w.mobile, w.sent_at, u.source_user_id
+        SELECT w.recipient_id, w.mobile, w.sent_at, u.source_user_id
         FROM monitored w JOIN users u ON u.employee_code=w.employee_code AND u.source_user_id<>w.source_user_id
           AND report_mobile_for_sms(u.mobile)=w.mobile
         WHERE w.employee_code<>''
     ), results AS (
-        SELECT w.mobile, s.source_shift_id, report_tehran_wall_time(s.start_at) AS start_at,
+        SELECT w.recipient_id, w.mobile, s.source_shift_id, report_tehran_wall_time(s.start_at) AS start_at,
                report_tehran_wall_time(s.end_at) AS end_at, s.title,
                {SHIFT_LOCATION_SQL} AS location, {attendance_outcome_sql("bounds.as_of")} AS outcome
         FROM recipient_users w
@@ -374,19 +381,49 @@ WARNING_SHIFT_OUTCOMES_SQL = f"""WITH report_window AS (
           AND report_tehran_wall_time(s.start_at) BETWEEN w.sent_at AND bounds.as_of
           AND {BOOKING_KIND_SQL}='booked' AND {REPORT_BOOKING_SQL}
     ), shifts_by_person AS (
-        SELECT mobile, source_shift_id, start_at, end_at, title, location,
+        SELECT recipient_id, mobile, source_shift_id, start_at, end_at, title, location,
                CASE WHEN MAX(outcome IS 'present') THEN 'present'
                     WHEN MAX(outcome IS 'absent') THEN 'absent' ELSE 'unresolved' END AS status
-        FROM results GROUP BY mobile, source_shift_id
+        FROM results GROUP BY recipient_id, source_shift_id
     )"""
+
+
+FOLLOW_UP_COUNTS = """SELECT recipient_id, mobile, COUNT(*) AS booked_after, SUM(status='present') AS present_after,
+    SUM(status='absent') AS absent_after, SUM(status='unresolved') AS unresolved_after
+    FROM shifts_by_person GROUP BY recipient_id"""
+
+
+def monitoring_recipients(db: Database, as_of: str) -> list[dict]:
+    rows = db.rows(WARNING_SHIFT_OUTCOMES_SQL + ", counts AS (" + FOLLOW_UP_COUNTS + """)
+        SELECT w.rowid AS recipient_id,w.batch_id,w.name,w.employee_code,w.mobile,w.sent_at,w.account_status,
+               b.additional_absences,COALESCE(c.booked_after,0) AS booked_after,COALESCE(c.present_after,0) AS present_after,
+               COALESCE(c.absent_after,0) AS absent_after,COALESCE(c.unresolved_after,0) AS unresolved_after,
+               CASE WHEN n.id IS NULL THEN NULL WHEN n.sent_at IS NULL THEN 'Pending' ELSE 'Sent' END AS notice_status
+        FROM warning_recipients w JOIN warning_batches b ON b.id=w.batch_id
+        LEFT JOIN counts c ON c.recipient_id=w.rowid
+        LEFT JOIN deactivation_notices n ON n.mobile=report_mobile_for_sms(w.mobile) AND n.closed=0
+        WHERE w.sent_at IS NOT NULL ORDER BY w.sent_at DESC,w.rowid DESC""", (None,None,as_of))
+    groups = defaultdict(list)
+    for row in rows:
+        row["absences_left"] = max(0, row["additional_absences"] - row["absent_after"])
+        row["status"] = ("Threshold reached" if not row["absences_left"] else
+                         "Watching" if row["booked_after"] else "No shifts yet")
+        groups[mobile_for_sms(row["mobile"]) or row["mobile"]].append(row)
+    result = []
+    for group in groups.values():
+        representative = min(group, key=lambda r: (r["absences_left"], -r["absent_after"], -r["booked_after"]))
+        representative["account_status"] = next((r["account_status"] for r in group if r["account_status"]), None)
+        result.append(representative)
+    return sorted(result, key=lambda r: (not (r["absences_left"] == 0 and
+                         r["account_status"] not in {"manual_inactive", "verified_inactive"}),
+                         r["absences_left"], -r["absent_after"], r["name"], r["recipient_id"]))
 
 
 def warning_follow_up(db: Database, batch_id: int, as_of: str | None = None) -> dict[str, dict]:
     as_of = as_of or datetime.now(TEHRAN).isoformat(sep=" ", timespec="seconds")
-    rows = db.rows(WARNING_SHIFT_OUTCOMES_SQL + """
-        SELECT mobile, COUNT(*) AS booked_after, SUM(status='present') AS present_after,
-               SUM(status='absent') AS absent_after, SUM(status='unresolved') AS unresolved_after
-        FROM shifts_by_person GROUP BY mobile""", (batch_id, None, as_of))
+    rows = db.rows(WARNING_SHIFT_OUTCOMES_SQL + FOLLOW_UP_COUNTS, (batch_id, None, as_of))
+    for row in rows:
+        del row["recipient_id"]
     return {row.pop("mobile"): row for row in rows}
 
 

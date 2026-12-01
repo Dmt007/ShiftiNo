@@ -1,10 +1,15 @@
+from http.server import ThreadingHTTPServer
+from threading import Thread
 from unittest import TestCase
 from unittest.mock import patch
+from urllib.request import urlopen
 
+from shiftino_platform import bulk_sms
+from shiftino_platform.admin import Handler
 from shiftino_platform.db import Database
 from shiftino_platform.sources import SourceError
 from shiftino_platform.warning_views import warning_monitoring
-from shiftino_platform.warnings import update_warning_account, warning_follow_up, warning_recipients, warning_shift_history
+from shiftino_platform.warnings import monitoring_recipients, update_warning_account, warning_follow_up, warning_recipients, warning_shift_history
 
 
 class WarningMonitoringTests(TestCase):
@@ -55,10 +60,79 @@ class WarningMonitoringTests(TestCase):
         recipient = warning_recipients(self.db, 1)[0]
         return warning_shift_history(self.db, 1, recipient["recipient_id"], as_of)
 
+    def test_all_batches_use_individual_cutoffs_and_prioritize_unbanned(self):
+        with self.db.transaction() as conn:
+            conn.execute("""INSERT INTO warning_batches
+                (id,date_from,date_to,reservation_unit,minimum_bookings,additional_absences,period,created_at)
+                VALUES(2,'2026-11-02','2026-11-08','days',2,1,'1','2026-11-10')""")
+            conn.executemany("""INSERT INTO warning_recipients
+                (batch_id,mobile,source_user_id,name,absence_count,sent_at,account_status) VALUES(2,?,?,?,1,?,?)""",
+                [(self.mobile,"original","Original", "2026-11-12",None),
+                 ("09120000002","banned","A banned",self.sent_at,"manual_inactive"),
+                 ("09120000003","pending","Z pending",self.sent_at,None)])
+        self.add_shift("shift","2026-11-11 08:00:00")
+        for uid in ("original","banned","pending"):
+            self.book("shift",uid,"absent")
+        rows = monitoring_recipients(self.db, "2026-11-13")
+        self.assertEqual([(r["mobile"], r["status"]) for r in rows],
+                         [("09120000003","Threshold reached"),("09120000002","Threshold reached"),(self.mobile,"Watching")])
+        self.assertEqual(rows[-1]["batch_id"],1)
+
+        old_id = self.db.scalar("SELECT rowid FROM warning_recipients WHERE batch_id=2 AND mobile=?", (self.mobile,))
+
+        class FixtureHandler(Handler):
+            db = self.db
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler) as server:
+            worker = Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}/attendance-warnings?batch=2&view=monitor&recipient={old_id}"
+                with urlopen(url, timeout=5) as response:
+                    page = response.read().decode()
+                self.assertIn('id="monitored-shifts"', page)
+                self.assertIn("No booked shifts since this warning.", page)
+            finally:
+                server.shutdown()
+                worker.join(timeout=5)
+
+    @patch("shiftino_platform.warnings.CdpClient")
+    def test_notice_pool_send_reactivation_and_reban(self, _client):
+        identity = warning_recipients(self.db, 1)[0]["recipient_id"]
+        update_warning_account(self.db, 1, identity, "mark_inactive")
+        update_warning_account(self.db, 1, identity, "deactivate")
+        self.db.init()
+        pending = bulk_sms.notice_rows(self.db, pending_only=True)
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(list(bulk_sms.notice_workbook(pending).active.values),
+                         [("mobile", "Name"), (self.mobile, "Test recipient")])
+        self.assertEqual(monitoring_recipients(self.db, "2026-12-01")[0]["notice_status"], "Pending")
+        bulk_sms.record_notices(self.db, [pending[0]["id"]])
+        self.db.init()
+        self.assertEqual(bulk_sms.notice_rows(self.db, pending_only=True), [])
+        self.assertEqual(monitoring_recipients(self.db, "2026-12-01")[0]["notice_status"], "Sent")
+        update_warning_account(self.db, 1, identity, "activate")
+        update_warning_account(self.db, 1, identity, "deactivate")
+        new = bulk_sms.notice_rows(self.db, pending_only=True)[0]
+        self.assertNotEqual(pending[0]["id"], new["id"])
+        with self.assertRaises(ValueError):
+            bulk_sms.record_notices(self.db, [new["id"], pending[0]["id"]])
+        self.assertEqual(bulk_sms.notice_rows(self.db, pending_only=True)[0]["id"], new["id"])
+
+    def test_existing_bans_backfill_once_and_keep_original_sms_template(self):
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE warning_recipients SET account_status='manual_inactive'")
+        self.db.init()
+        self.db.init()
+        notices = bulk_sms.notice_rows(self.db)
+        self.assertEqual([(n["name"], n["status"]) for n in notices], [("Test recipient", "Pending")])
+        self.assertEqual(bulk_sms.campaign_templates(self.db)[bulk_sms.NOTICE], bulk_sms.DEACTIVATION)
+        self.assertIn("{Name}", bulk_sms.DEACTIVATION)
+
     def test_monitor_filters_and_history_links(self):
         examples = (("Threshold reached", "manual_inactive"), ("Threshold reached", "verified_inactive"),
                     ("Watching", "verified_active"), ("No shifts yet", None))
-        rows = [dict(name=f"Person {i}", recipient_id=i, status=status, account_status=account,
+        rows = [dict(name=f"Person {i}", batch_id=7, recipient_id=i, status=status, account_status=account,
                      employee_code=f"EMP{i}", absent_after=int(status == "Threshold reached"),
                      absences_left=int(status != "Threshold reached")) for i, (status, account) in enumerate(examples, 1)]
         for fields, expected in (({}, [1, 2, 3, 4]), ({"threshold": "1"}, [1, 2]),
@@ -68,11 +142,11 @@ class WarningMonitoringTests(TestCase):
                                  ({"status": "No shifts yet", "account": "unrecorded"}, [4]),
                                  ({"status": "Watching", "account": "inactive"}, [])):
             with self.subTest(fields=fields):
-                page = warning_monitoring({"id": 7, "additional_absences": 1}, rows, fields, None, [])
+                page = warning_monitoring(rows, fields, None, [])
                 displayed = [i for i in range(1, 5) if f'id="warning-account-{i}"' in page]
                 self.assertEqual(displayed, expected)
                 self.assertEqual("No recipients match the selected filters." in page, not expected)
-        history = warning_monitoring({"id": 7, "additional_absences": 1}, rows,
+        history = warning_monitoring(rows,
                                      {"status": "Watching", "account": "verified_active"}, rows[2], [])
         self.assertIn("status=Watching&amp;account=verified_active&amp;recipient=3#monitored-shifts", history)
         self.assertIn('name="account" value="verified_active"', history)

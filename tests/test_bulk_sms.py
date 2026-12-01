@@ -27,7 +27,7 @@ class BulkSmsTests(TestCase):
                                  ("yes", 9120000003), ("بله", None)])
         numbers, invalid, duplicates = bulk_sms.active_recipients(source)
         self.assertEqual((numbers, invalid, duplicates), (["09120000001", "09120000003"], 1, 1))
-        for campaign in bulk_sms.CAMPAIGNS:
+        for campaign in ("black-friday-bonus", "black-friday-reminder"):
             parameters = bulk_sms.campaign_parameters({**self.fields, "campaign": campaign})
             wb = bulk_sms.campaign_workbook(numbers, parameters)
             data = BytesIO()
@@ -65,3 +65,17 @@ class BulkSmsTests(TestCase):
         for value in ("", "25:00", "12:64"):
             with self.assertRaises(ValueError):
                 bulk_sms.campaign_parameters({**self.fields, "reservation_start_hour": value})
+
+    def test_deactivation_notice_has_pending_and_sent_status(self):
+        db = Database(":memory:")
+        self.addCleanup(db.close)
+        db.init()
+        with db.transaction() as conn:
+            conn.execute("INSERT INTO deactivation_notices(mobile,name) VALUES ('09120000001','A')")
+            conn.execute("INSERT INTO deactivation_notices(mobile,name,sent_at) VALUES ('09120000002','B','2026-12-01 10:00:00')")
+        rows = bulk_sms.notice_rows(db)
+        self.assertEqual([row["status"] for row in rows], ["Pending", "Sent"])
+        bulk_sms.record_notices(db, [rows[0]["id"]])
+        self.assertEqual(bulk_sms.notice_rows(db)[0]["status"], "Sent")
+        with self.assertRaises(ValueError):
+            bulk_sms.record_notices(db, [])

@@ -20,6 +20,7 @@ from .db import Database
 from .date_picker import DATE_PICKER
 from .hr_analytics import HR_EXPORT, HR_PATH, HR_VIEWS, hr_report, report_dates
 from .hr_views import render_hr_report
+from .keys import mobile_for_sms
 from .locations import report_location
 from .panel_ui import DATA_UPDATE_SLOT, LOGO_URL, PAGE_SIZE, data_update_badge, layout, link, page_number, paging, table as render_table, with_query
 from .panel_views import PLAN_COLUMNS, overview, plans, report, user_group_filter
@@ -32,7 +33,7 @@ from .warning_views import warning_page
 from .warnings import (
     LEGACY_SMS_MESSAGE, WARNING_EXPORT, WARNING_PATH, WARNING_TEMPLATE_EXPORT, prepare_warning_batch,
     delete_warning_batch, record_warning_dispatch, update_warning_account, update_warning_gender, update_warning_message,
-    warning_follow_up, warning_recipients, warning_settings, warning_shift_history, warning_test_contact, warning_workbook,
+    monitoring_recipients, warning_recipients, warning_settings, warning_shift_history, warning_test_contact, warning_workbook,
 )
 from .xlsx_export import write_sheet
 
@@ -406,6 +407,13 @@ class Handler(BaseHTTPRequestHandler):
         fields = {}
         try:
             fields = {k: v[0] for k, v in parse_qs(self.read_request_text()).items()}
+            if fields.get("campaign") == bulk_sms.NOTICE:
+                pending = bulk_sms.notice_rows(self.db, pending_only=True)
+                if not pending:
+                    raise ValueError("No pending deactivation notices to export.")
+                return self.send_workbook(bulk_sms.notice_workbook(pending), bulk_sms.NOTICE,
+                    {"campaign": bulk_sms.NOTICE, "rows": len(pending)},
+                    summary=f"Exported {len(pending)} pending notices. Mark recipients as sent after sending.")
             parameters = bulk_sms.campaign_parameters(fields)
             directory = CdpClient().active_user_export(MAX_WORKBOOK_SIZE)
             mobiles, invalid, duplicates = bulk_sms.active_recipients(directory)
@@ -415,7 +423,8 @@ class Handler(BaseHTTPRequestHandler):
             status = 502 if isinstance(exc, SourceError) else 400
             if "application/json" in self.headers.get("Accept", ""):
                 return self.send_json({"error": str(exc)}, status)
-            return self.send_body(bulk_sms.bulk_sms_page(bulk_sms.campaign_templates(self.db), fields, str(exc)), status)
+            return self.send_body(bulk_sms.bulk_sms_page(bulk_sms.campaign_templates(self.db), fields, str(exc),
+                                  notices=bulk_sms.notice_rows(self.db)), status)
         campaign = fields["campaign"]
         details = {"campaign": campaign, "rows": len(mobiles), "invalid": invalid, "duplicates": duplicates,
                    **{key: str(value) for key, value in parameters.items()}}
@@ -471,7 +480,9 @@ class Handler(BaseHTTPRequestHandler):
         batches = self.db.rows("""SELECT b.*, COUNT(w.mobile) AS recipient_count, COUNT(w.sent_at) AS sent_count
             FROM warning_batches b JOIN warning_recipients w ON w.batch_id=b.id
             GROUP BY b.id ORDER BY b.id DESC""")
-        if fields.get("batch"):
+        if fields.get("view") == "monitor":
+            batch = next((b for b in batches if str(b["id"]) == fields.get("batch")), batches[0] if batches else None)
+        elif fields.get("batch"):
             batch = next((item for item in batches if str(item["id"]) == fields["batch"]), None)
             if batch is None and not error:
                 error, status = "This warning batch was not found.", 404
@@ -488,38 +499,27 @@ class Handler(BaseHTTPRequestHandler):
         monitored_recipient = None
         shift_history = []
         test_contact = None
-        if batch:
-            if fields.get("view") == "monitor":
-                as_of = datetime.now(TEHRAN).isoformat(sep=" ", timespec="seconds")
-                with self.db.transaction():
-                    rows = [row for row in warning_recipients(self.db, batch["id"]) if row["sent_at"]]
-                    follow_up = warning_follow_up(self.db, batch["id"], as_of) if rows else {}
-                    if fields.get("recipient"):
-                        monitored_recipient = next(
-                            (row for row in rows if str(row["recipient_id"]) == fields["recipient"]), None,
-                        )
-                        if monitored_recipient is None:
-                            error, status = "This recipient is not being monitored in this warning list.", 404
-                        else:
-                            shift_history = warning_shift_history(
-                                self.db, batch["id"], monitored_recipient["recipient_id"], as_of,
-                            )
-                for row in rows:
-                    counts = follow_up.get(row["mobile"], {})
-                    for key in ("booked_after", "present_after", "absent_after", "unresolved_after"):
-                        row[key] = counts.get(key, 0)
-                    row["absences_left"] = max(0, row["additional_absences"] - row["absent_after"])
-                    if not row["absences_left"]:
-                        row["status"] = "Threshold reached"
+        if fields.get("view") == "monitor":
+            as_of = datetime.now(TEHRAN).isoformat(sep=" ", timespec="seconds")
+            with self.db.transaction():
+                rows = monitoring_recipients(self.db, as_of)
+                if fields.get("recipient"):
+                    history_recipient = next(iter(self.db.rows("""SELECT rowid AS recipient_id,batch_id,mobile
+                        FROM warning_recipients WHERE rowid=? AND sent_at IS NOT NULL""", (fields["recipient"],))), None)
+                    if history_recipient:
+                        mobile = mobile_for_sms(history_recipient["mobile"]) or history_recipient["mobile"]
+                        monitored_recipient = next((r for r in rows if (mobile_for_sms(r["mobile"]) or r["mobile"]) == mobile), None)
+                    if monitored_recipient is None:
+                        error, status = "This recipient is not being monitored.", 404
                     else:
-                        row["status"] = "Watching" if row["booked_after"] else "No shifts yet"
-                rows.sort(key=lambda row: (row["absences_left"], -row["absent_after"], row["name"]))
-            else:
-                rows = warning_recipients(self.db, batch["id"])
-                test_contact = warning_test_contact(self.db)
-                for row in rows:
-                    if row["status"] == "To send":
-                        row["recipient"] = row["mobile"]
+                        shift_history = warning_shift_history(self.db, history_recipient["batch_id"],
+                                                              history_recipient["recipient_id"], as_of)
+        elif batch:
+            rows = warning_recipients(self.db, batch["id"])
+            test_contact = warning_test_contact(self.db)
+            for row in rows:
+                if row["status"] == "To send":
+                    row["recipient"] = row["mobile"]
         return self.send_body(warning_page(fields, batches, batch, rows, error=error,
                                            recorded=fields.get("recorded", ""),
                                            monitored_recipient=monitored_recipient, shift_history=shift_history,
@@ -584,6 +584,18 @@ class Handler(BaseHTTPRequestHandler):
         if not self._same_origin_write():
             return self.send_json({"error": "Submit changes from the Shiftino panel."}, 403)
         parsed = urlparse(self.path)
+        if parsed.path == bulk_sms.NOTICE_SENT_PATH:
+            try:
+                form = parse_qs(self.read_request_text())
+                ids = [sqlite_id(v, "Invalid notice.") for v in form.get("notice_id", [])]
+                bulk_sms.record_notices(self.db, ids)
+            except (OSError, ValueError) as exc:
+                return self.send_body(bulk_sms.bulk_sms_page(bulk_sms.campaign_templates(self.db),
+                    {"campaign": bulk_sms.NOTICE}, str(exc), notices=bulk_sms.notice_rows(self.db)), 400)
+            self.send_response(303)
+            self.send_header("Location", with_query(bulk_sms.PATH, {"campaign": bulk_sms.NOTICE}))
+            self.end_headers()
+            return
         if parsed.path == bulk_sms.TEMPLATE_PATH:
             try:
                 form = parse_qs(self.read_request_text())
@@ -713,7 +725,7 @@ class Handler(BaseHTTPRequestHandler):
         requested_page = query.get("page", ["1"])[0]
         if path == bulk_sms.PATH:
             return self.send_body(bulk_sms.bulk_sms_page(bulk_sms.campaign_templates(self.db),
-                                  {"campaign": query.get("campaign", [""])[0]}))
+                                  {"campaign": query.get("campaign", [""])[0]}, notices=bulk_sms.notice_rows(self.db)))
         if path == LOGO_URL:
             logo = Path(__file__).with_name("assets") / "shiftino-logo.png"
             return self.send_body(logo.read_bytes(), content_type="image/png")
