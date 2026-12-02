@@ -207,13 +207,15 @@ class PanelSync:
                     if source == ATTENDANCE_WORKBOOK:
                         show_browser_progress("Downloading the Shiftino attendance workbook…")
                         try:
-                            self._import_workbook(db, batch, date_from, date_to, client=client)
+                            download_error = self._import_workbook(db, batch, date_from, date_to, client=client)
+                            if download_error and download_error.code == "RATE_LIMITED":
+                                connection_error = download_error
                         finally:
                             show_browser_progress(None)
                         continue
                     source_params = {**params, "shift_ids": shift_ids} if source == "shift_reservations" and shift_ids is not None else params
                     result = SOURCES[source](db, client, source_params, batch)
-                    if result.get("error_code") in BROWSER_SESSION_ERRORS:
+                    if result.get("error_code") in BROWSER_SESSION_ERRORS or result.get("error_code") == "RATE_LIMITED":
                         connection_error = SourceError(result["error"], result["error_code"])
                     if source == "shifts":
                         # A malformed shift does not prevent syncing reservations for saved shifts.
@@ -247,7 +249,7 @@ class PanelSync:
     def _import_workbook(
         db: Database, batch: str, date_from: str, date_to: str,
         workbook: bytes | Path | None = None, *, client: CdpClient | None = None,
-    ) -> None:
+    ) -> SourceError | None:
         step_id = db.create_run(ATTENDANCE_WORKBOOK, batch, date_from, date_to)
         try:
             if client is not None:
@@ -256,7 +258,7 @@ class PanelSync:
             stats = import_shift_export(file, db, date_from, date_to, step_id)["stats"]
         except SourceError as exc:
             db.finish_run(step_id, "failed", 0, 0, 0, str(exc), exc.code, retry_count=exc.retry_count)
-            return
+            return exc
         except Exception as exc:
             db.finish_run(step_id, "failed", 0, 0, 0, str(exc), "WORKBOOK_IMPORT_FAILED")
             return

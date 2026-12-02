@@ -271,6 +271,25 @@ CREATE TABLE IF NOT EXISTS warning_test_contact (
 
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at DESC);
 
+CREATE TABLE IF NOT EXISTS opening_batches (
+  id INTEGER PRIMARY KEY,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS opening_shifts (
+  id INTEGER PRIMARY KEY,
+  batch_id INTEGER NOT NULL REFERENCES opening_batches(id),
+  period TEXT NOT NULL,
+  title TEXT NOT NULL,
+  task TEXT NOT NULL,
+  template_start TEXT NOT NULL,
+  start_at TEXT NOT NULL,
+  end_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  message TEXT NOT NULL DEFAULT '',
+  shift_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_opening_shifts_batch ON opening_shifts(batch_id,period);
+
 CREATE TABLE IF NOT EXISTS sync_locks (
   lock_key TEXT PRIMARY KEY,
   source_key TEXT NOT NULL,

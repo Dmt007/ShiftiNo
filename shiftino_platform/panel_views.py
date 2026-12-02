@@ -106,8 +106,35 @@ def report(
     return layout(path, title, description, content, actions=actions)
 
 
-def plans(rows: list[dict], requested_page: str) -> str:
-    form = """<section class="panel data-panel"><header class="section-heading"><h2>Set daily plans</h2></header>
+def plans(rows: list[dict], requested_page: str, batches=()) -> str:
+    opening = """<div class="plan-workflow">
+<section class="plan-stage" aria-labelledby="opening-heading">
+<h2 id="opening-heading">Open shift capacity</h2><p class="stage-note">Build morning and night shift files from your Excel plan.</p>
+<form id="opening-form" action="/api/shift-opening" method="post" class="stage-form">
+<label class="file-drop"><input type="file" name="plan" accept=".xlsx" required aria-label="Capacity plan (.xlsx)">
+<span class="sheet-symbol" aria-hidden="true"></span><span class="file-copy"><strong id="plan-file-name">Choose a workbook</strong>
+<span id="plan-file-detail">or drop your .xlsx file here</span></span></label>
+<label class="stage-field">Prepayment for all shifts<span class="amount-field"><input type="number" name="deposit"
+min="0" step="1" required aria-label="Prepayment for all shifts in tomans"><span>tomans</span></span></label>
+<div class="stage-actions"><button class="primary">Download AM and PM files</button>
+<details class="format-help"><summary>Plan format</summary><p>Use Date, Department, Performance, Gender and Location,
+plus attendance, capacity, start and end for S1 and S2. Performance is the Shiftino group name.
+Use All, Male or Female for Gender and a dash in all four cells for an unused shift.</p></details></div></form>
+<p id="opening-status" role="status" class="stage-status"></p></section>"""
+    options = "".join(f'<option value="{b["id"]}">#{b["id"]} · {escape(b["first_day"])} – '
+                      f'{escape(b["last_day"])} · {b["count"]} shifts</option>' for b in batches)
+    placeholder = '' if options else '<option value="">No templates generated yet</option>'
+    opening += f"""<section class="plan-stage activation-stage" aria-labelledby="activation-heading">
+<h2 id="activation-heading">Activate uploaded shifts</h2>
+<p class="stage-note">Upload the files in <a href="https://shiftino.snappshop.ir/admin/shifts" target="_blank" rel="noopener">Shiftino</a>, then choose the shifts to activate.</p>
+<form id="activate-shifts" class="stage-form" method="post" action="/api/shift-opening/activate">
+<label class="stage-field">Generated templates<select name="batch" required>{placeholder}{options}</select></label>
+<label class="stage-field">Uploaded file<select name="period"><option value="all">AM and PM</option>
+<option value="AM">AM only</option><option value="PM">PM only</option></select></label>
+<div class="stage-actions"><button {"disabled" if not options else ""}>Activate matching shifts</button></div></form>
+<p class="stage-status" id="activation-status" role="status"></p>
+<details id="shift-result-panel" hidden><summary>Shift results</summary><ul id="activation-results"></ul></details></section></div>"""
+    form = """<details class="plan-entry"><summary>Set daily plans manually</summary>
 <form class="plan-form" method="post" action="/plans">
 <label>Date<input name="work_date" type="date" required></label>
 <label>Department<input name="department" required></label>
@@ -115,7 +142,7 @@ def plans(rows: list[dict], requested_page: str) -> str:
 <label>Shift period<select name="shift_code"><option value="AM">Day</option><option value="PM">Night</option></select></label>
 <label>Capacity plan<input name="capacity_plan_value" type="number" min="0" step="1"></label>
 <label>Attendance plan<input name="attendance_plan_value" type="number" min="0" step="1"></label>
-<button class="primary">Save plan</button></form></section>"""
+<button class="primary">Save plan</button></form></details>"""
     page = page_number(requested_page, len(rows))
     visible = rows[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]
     saved = table(
@@ -124,4 +151,204 @@ def plans(rows: list[dict], requested_page: str) -> str:
         footer=paging("/plans", {}, page, len(rows), "plans"),
         empty="No daily plans have been saved yet.",
     )
-    return layout("/plans", "Daily plans", "Set capacity and attendance targets by date, department, location and shift period. Fill in the targets you want to update.", form + saved)
+    return layout("/plans", "Daily plans", "Prepare shift capacity, activate uploaded shifts and review daily targets.",
+                  opening + form + '<div class="plan-history">' + saved + '</div>', style=PLAN_STYLE, script=OPENING_SCRIPT)
+
+
+PLAN_STYLE = """
+.plan-workflow{display:grid;grid-template-columns:1.12fr 1fr;border:1px solid var(--field-border);border-radius:16px;
+ background:var(--surface);margin:24px 0 16px}
+.plan-stage{min-width:0;padding:clamp(20px,2.4vw,36px)}
+.activation-stage{border-inline-start:1px solid var(--line);background:var(--table-stripe);border-radius:0 16px 16px 0}
+.plan-stage h2,.plan-history h2{margin:0;color:var(--ink);font-size:clamp(19px,1.55vw,24px);line-height:1.2;letter-spacing:-.03em}
+.stage-note{margin:7px 0 22px;color:var(--muted);font-size:14px}
+.stage-note a,.format-help summary{color:var(--accent-text);text-underline-offset:3px}
+.stage-form,.stage-field,.file-copy{display:grid;min-width:0}
+.stage-form{gap:16px}
+.stage-field{gap:6px;color:var(--sidebar-ink);font-size:13px;font-weight:650}
+.stage-field select,.amount-field{width:100%;height:44px;background:var(--field);color:var(--ink);border:1px solid var(--field-border);
+ border-radius:8px;font-size:14px;font-weight:500}
+.stage-field select{padding:0 10px;text-overflow:ellipsis}
+.amount-field{display:flex;align-items:center;gap:8px;padding-inline-end:12px}
+.amount-field input{width:100%;min-width:0;height:100%;background:transparent;color:inherit;border:0;border-radius:8px;padding:0 12px}
+.amount-field>span{font-size:12px;color:var(--muted)}
+.file-drop{position:relative;display:flex;align-items:center;gap:14px;padding:14px 18px;min-height:76px;border:1px dashed var(--accent-border);
+ border-radius:10px;background:color-mix(in srgb,var(--accent-tint) 48%,var(--surface));cursor:pointer}
+.file-drop:hover,.file-drop:focus-within,.file-drop.is-over{background:var(--accent-tint);border-color:var(--accent)}
+.file-drop:focus-within{outline:2px solid var(--focus);outline-offset:2px}
+.file-drop input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.sheet-symbol{position:relative;flex:none;width:29px;height:34px;border:2px solid var(--accent-text);border-radius:4px;color:var(--accent-text)}
+.sheet-symbol:after{content:'';position:absolute;inset:8px 4px 5px;border:1px solid currentColor;background:
+ linear-gradient(to right,transparent 45%,currentColor 45% 51%,transparent 51%),
+ repeating-linear-gradient(to bottom,transparent 0 4px,currentColor 4px 5px)}
+.file-copy{gap:2px}.file-copy strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent-text);font-size:15px}
+.file-copy>span{color:var(--muted);font-size:12px}
+.stage-actions{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap}
+.stage-actions button{min-height:44px;padding-inline:16px}
+.stage-actions button:disabled{color:var(--muted);background:var(--field);border-color:var(--field-border)}
+.plan-stage summary,.plan-entry summary{cursor:pointer;font-size:13px;font-weight:650}
+.format-help summary,#shift-result-panel summary{padding:10px 0}
+.format-help[open]{flex-basis:100%}.format-help p{margin:0;font-size:13px;color:var(--muted);max-width:65ch}
+.stage-status{margin:14px 0 0;font-size:13px;color:var(--sidebar-ink);overflow-wrap:anywhere}
+.stage-status:empty{margin:0}.stage-status[data-state=error]{color:var(--bad)}.stage-status[data-state=success]{color:var(--good)}
+#activation-results{list-style:none;padding:0;margin:0;max-height:270px;overflow:auto}
+#activation-results li{border-top:1px solid var(--line);padding:9px 0;display:grid;gap:4px}
+.result-top{display:flex;align-items:baseline;gap:8px;justify-content:space-between;font-size:13px;overflow-wrap:anywhere}
+.result-top .tag{flex:none}.result-meta{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.plan-entry{margin:0 0 24px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.plan-entry summary{padding:13px 18px;color:var(--sidebar-ink)}.plan-entry[open] summary{border-bottom:1px solid var(--line)}
+.plan-history .section-heading{padding:15px 20px}.plan-history h2{font-size:18px}
+.plan-history th,.plan-history td{padding:10px 14px}.plan-history td:last-child{color:var(--muted)}
+@media(max-width:1050px){.plan-workflow{grid-template-columns:1fr}.activation-stage{border-inline-start:0;border-top:1px solid var(--line);border-radius:0 0 16px 16px}}
+@media(max-width:540px){.plan-stage{padding:18px}.plan-workflow{margin-top:16px}.plan-stage h2{font-size:20px}
+ .stage-actions{gap:10px}.stage-note{margin-bottom:16px}.plan-history .section-heading{padding:12px 14px}}
+"""
+
+
+OPENING_SCRIPT = """
+const workbookInput = document.querySelector('#opening-form input[type=file]');
+const dropArea = workbookInput.closest('.file-drop');
+workbookInput.addEventListener('change', () => {
+    const file = workbookInput.files[0];
+    document.querySelector('#plan-file-name').textContent = file?.name || 'Choose a workbook';
+    document.querySelector('#plan-file-detail').textContent = file ? 'Choose a different workbook' : 'or drop your .xlsx file here';
+    document.querySelector('#opening-status').textContent = '';
+});
+dropArea.addEventListener('dragover', event => {event.preventDefault(); dropArea.classList.add('is-over')});
+dropArea.addEventListener('dragleave', () => dropArea.classList.remove('is-over'));
+dropArea.addEventListener('drop', event => {
+    event.preventDefault();
+    dropArea.classList.remove('is-over');
+    const files = event.dataTransfer.files;
+    if (files.length !== 1 || !files[0].name.toLowerCase().endsWith('.xlsx')) {
+        const status = document.querySelector('#opening-status');
+        status.dataset.state = 'error';
+        status.textContent = 'Choose one .xlsx workbook.';
+        return;
+    }
+    workbookInput.files = files;
+    workbookInput.dispatchEvent(new Event('change'));
+});
+const activationForm = document.querySelector('#activate-shifts');
+const activationStatus = document.querySelector('#activation-status');
+const activationResults = document.querySelector('#activation-results');
+const activationButton = activationForm.querySelector('button');
+const stateLabels = {pending:'Pending', activated:'Activated', already_active:'Already active',
+    ambiguous:'Multiple matches', not_found:'Not found', canceled:'Canceled',
+    details_changed:'Shift details differ', unconfirmed:'Unconfirmed', not_activated:'Still inactive'};
+
+function showShiftResults(rows) {
+    const counts = new Map(), list = document.createDocumentFragment();
+    for (const row of rows) {
+        const label = stateLabels[row.status] || row.status;
+        counts.set(label, (counts.get(label) || 0) + 1);
+        const item = document.createElement('li');
+        const top = document.createElement('div'), title = document.createElement('bdi'), badge = document.createElement('span');
+        top.className = 'result-top';
+        title.textContent = row.title;
+        const tones = {pending:'neutral',activated:'good',already_active:'good',not_activated:'bad',unconfirmed:'warn'};
+        badge.className = 'tag ' + (tones[row.status] || 'warn');
+        badge.textContent = label;
+        top.append(title, badge);
+        const meta = document.createElement('span');
+        meta.className = 'result-meta';
+        meta.textContent = [row.template_start,row.message].filter(Boolean).join(' · ');
+        item.append(top, meta);
+        list.append(item);
+    }
+    activationResults.replaceChildren(list);
+    document.querySelector('#shift-result-panel').hidden = !rows.length;
+    activationStatus.textContent = Array.from(counts, ([key, value]) => key + ': ' + value).join(' · ') || 'No shifts in this file.';
+}
+let selectionVersion = 0;
+async function loadShiftResults() {
+    const version = ++selectionVersion;
+    activationResults.replaceChildren();
+    document.querySelector('#shift-result-panel').hidden = true;
+    delete activationStatus.dataset.state;
+    activationStatus.textContent = '';
+    activationButton.disabled = true;
+    if (!activationForm.elements.batch.value) return;
+    try {
+        const params = new URLSearchParams(new FormData(activationForm));
+        const response = await fetch('/api/shift-opening/status?' + params);
+        const data = await response.json();
+        if (version !== selectionVersion) return;
+        if (!response.ok) throw Error(data.error);
+        showShiftResults(data.rows);
+        activationButton.disabled = !data.rows.length;
+    } catch (error) {
+        if (version === selectionVersion) {
+            activationStatus.dataset.state = 'error';
+            activationStatus.textContent = error.message;
+        }
+    }
+}
+activationForm.addEventListener('change', loadShiftResults);
+loadShiftResults();
+activationForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const params = new URLSearchParams(new FormData(activationForm));
+    for (const element of activationForm.elements) element.disabled = true;
+    const downloadButton = document.querySelector('#opening-form button');
+    downloadButton.disabled = true;
+    activationStatus.textContent = 'Checking Shiftino and activating matching shifts…';
+    delete activationStatus.dataset.state;
+    let failure = '';
+    try {
+        const response = await fetch(activationForm.action, {method:'POST', body:params});
+        const data = await response.json();
+        if (!response.ok) throw Error(data.error);
+        showShiftResults(data.rows);
+    } catch (error) {
+        failure = error.message;
+    } finally {
+        for (const element of activationForm.elements) element.disabled = false;
+        downloadButton.disabled = false;
+        if (failure) {
+            await loadShiftResults();
+            activationStatus.dataset.state = 'error';
+            activationStatus.textContent = failure + ' ' + activationStatus.textContent;
+        }
+    }
+});
+document.querySelector('#opening-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget, file = form.elements.plan.files[0];
+    const status = document.querySelector('#opening-status'), button = form.querySelector('button');
+    status.textContent = 'Preparing both shift files…';
+    delete status.dataset.state;
+    button.disabled = true;
+    activationButton.disabled = true;
+    try {
+        const urlWithDeposit = new URL(form.action);
+        urlWithDeposit.searchParams.set('deposit', form.elements.deposit.value);
+        const response = await fetch(urlWithDeposit, {method: 'POST', body: file,
+            headers: {'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}});
+        if (!response.ok) throw Error((await response.json()).error || 'Could not prepare the files.');
+        const url = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'shift-opening.zip';
+        link.click();
+        const batch = response.headers.get('X-Opening-Batch');
+        const count = Number(response.headers.get('X-Opening-Count'));
+        if (count) {
+            activationForm.elements.batch.querySelector('option[value=""]')?.remove();
+            const option = new Option('#' + batch + ' · ' + file.name + ' · ' + count + ' shifts', batch, true, true);
+            activationForm.elements.batch.prepend(option);
+            activationForm.elements.batch.value = batch;
+            activationForm.elements.period.value = 'all';
+        }
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        status.dataset.state = 'success';
+        status.textContent = 'Downloaded a ZIP with one morning and one night workbook for the full plan.';
+    } catch (error) {
+        status.dataset.state = 'error';
+        status.textContent = error.message;
+    } finally {
+        button.disabled = false;
+        await loadShiftResults();
+    }
+});
+"""

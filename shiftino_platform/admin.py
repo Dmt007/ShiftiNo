@@ -16,6 +16,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 from zoneinfo import ZoneInfo
 
 from . import bulk_sms
+from .capacity_opening import build_opening_files
+from . import shift_activation
 from .db import Database
 from .date_picker import DATE_PICKER
 from .hr_analytics import HR_EXPORT, HR_PATH, HR_VIEWS, hr_report, report_dates
@@ -623,6 +625,41 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == bulk_sms.PATH:
             return self.export_bulk_sms()
+        if parsed.path == "/api/shift-opening":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= MAX_WORKBOOK_SIZE:
+                    return self.send_json({"error": "Choose a nonempty .xlsx workbook up to 32 MB."}, 413)
+                self.connection.settimeout(30)
+                raw = self.rfile.read(length)
+                if len(raw) != length:
+                    raise ValueError("The plan upload is incomplete.")
+                deposit = parse_qs(parsed.query).get("deposit", [""])[0]
+                payload, generated = build_opening_files(raw, deposit)
+                batch = shift_activation.save_batch(self.db, generated)
+            except (OSError, ValueError) as exc:
+                return self.send_json({"error": str(exc)}, 400)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", 'attachment; filename="shift-opening.zip"')
+            self.send_header("X-Opening-Batch", str(batch))
+            self.send_header("X-Opening-Count", str(sum(map(len, generated.values()))))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        if parsed.path == "/api/shift-opening/activate":
+            try:
+                form = parse_qs(self.read_request_text())
+                batch = sqlite_id(form.get("batch", [""])[0], "Choose a template batch.")
+                period = form.get("period", ["all"])[0]
+                shift_activation.activate(self.db, batch, period, CdpClient())
+            except ValueError as exc:
+                return self.send_json({"error": str(exc)}, 400)
+            except SourceError as exc:
+                return self.send_json({"error": str(exc)}, 409 if exc.code == "ACTIVATION_BUSY" else 502)
+            return self.send_json({"rows": shift_activation.targets(self.db, batch, period)})
         if parsed.path == "/plans":
             try:
                 form = parse_qs(self.read_request_text())
@@ -735,6 +772,12 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         query = parse_qs(parsed.query)
         requested_page = query.get("page", ["1"])[0]
+        if path == "/api/shift-opening/status":
+            try:
+                batch = sqlite_id(query.get("batch", [""])[0], "Choose a template batch.")
+                return self.send_json({"rows": shift_activation.targets(self.db, batch, query.get("period", ["all"])[0])})
+            except ValueError as exc:
+                return self.send_json({"error": str(exc)}, 400)
         if path == bulk_sms.PATH:
             return self.send_body(bulk_sms.bulk_sms_page(bulk_sms.campaign_templates(self.db),
                                   {"campaign": query.get("campaign", [""])[0]}, notices=bulk_sms.notice_rows(self.db)))
@@ -829,7 +872,7 @@ class Handler(BaseHTTPRequestHandler):
             ))
         if path == "/plans":
             entries = self.db.rows("SELECT * FROM plans ORDER BY work_date DESC,department,location_code,shift_code")
-            return self.send_body(plans(entries, requested_page))
+            return self.send_body(plans(entries, requested_page, shift_activation.batches(self.db)))
         if path == "/sync":
             defaults = default_range()
             try:

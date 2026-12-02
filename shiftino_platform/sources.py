@@ -19,24 +19,60 @@ from .chrome import chrome_executable, launch_chrome, profile_directory
 _CHROME_START_LOCK = threading.Lock()
 _LOCAL_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 BROWSER_SESSION_ERRORS = {"CHROME_NOT_FOUND", "CHROME_START_FAILED", "LOGIN_TIMEOUT"}
-_FETCH_INERTIA = """
+_RATE_LIMIT = r"""
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const retryAfterMs = response => {
+    const header = response.headers.get('Retry-After')?.trim() || '';
+    if (/^\d+$/.test(header)) return Number(header) * 1000;
+    if (!/[a-z]/i.test(header)) return 0;
+    return Math.max(0, Date.parse(header) - Date.now()) || 0;
+};
+const checkCooldown = () => {
+    const remaining = (window.shiftinoPanelRetryAt || 0) - Date.now();
+    if (remaining > 0) throw Error('SHIFTINO_RATE_LIMITED Shiftino HTTP 429. Try again in ' +
+        Math.ceil(remaining / 1000) + ' seconds.');
+};
+const recordLimit = (response, attempt, final) => {
+    const backoff = 2000 * 2 ** attempt + Math.random() * 500;
+    const delay = Math.max(retryAfterMs(response), backoff, final ? 30000 : 0);
+    window.shiftinoPanelRetryAt = Math.max(window.shiftinoPanelRetryAt || 0, Date.now() + Math.ceil(delay));
+    if (delay > 60000 || final) checkCooldown();
+};
+const fetchRead = async (url, options, timeout, attempts = 3) => {
+    for (let attempt = 0; ; attempt++) {
+        checkCooldown();
+        const response = await fetch(url, {...options, signal: AbortSignal.timeout(timeout)});
+        if (response.status !== 429) return response;
+        recordLimit(response, attempt, attempt + 1 >= attempts);
+        await sleep(Math.max(0, window.shiftinoPanelRetryAt - Date.now()));
+    }
+};
+"""
+_SESSION_READY = r"""(() => {
+    if (document.readyState !== 'complete') return false;
+    const navigation = performance.getEntriesByType('navigation')[0];
+    const app = document.querySelector('#app');
+    if (navigation?.responseStatus === 429 || (!app && /429\s*\|?\s*Too Many Requests/i.test(document.body?.innerText))) {
+        throw Error('SHIFTINO_RATE_LIMITED Shiftino HTTP 429. Refresh the Shiftino tab after the limit clears, then retry the update.');
+    }
+    return Boolean(app);
+})()"""
+_FETCH_INERTIA = _RATE_LIMIT + """
 const fetchProps = async (path, maxAttempts = 5) => {
     const url = new URL(path, base);
     if (location.origin !== base) throw Error('SHIFTINO_LOGIN_REQUIRED');
     for (let attempt = 0; ; attempt++) {
         let retryAfter = 0;
         try {
-            const response = await fetch(url, {
-                credentials: 'same-origin', cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(30000),
+            const response = await fetchRead(url, {
+                credentials: 'same-origin', cache: 'no-store', redirect: 'manual',
                 headers: {'X-Requested-With': 'XMLHttpRequest'}
-            });
+            }, 30000, Math.min(3, maxAttempts));
             if (response.type === 'opaqueredirect' || response.status === 401) {
                 throw Error('SHIFTINO_LOGIN_REQUIRED');
             }
-            if (response.status === 429 || response.status >= 500) {
-                const header = response.headers.get('Retry-After');
-                if (header) retryAfter = /^\\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+            if (response.status >= 500) {
+                retryAfter = retryAfterMs(response);
                 if (retryAfter > 60000) throw Error('SHIFTINO_REQUEST_REJECTED HTTP ' + response.status + '. Try again later.');
                 throw Error('HTTP ' + response.status + ' ' + url.pathname);
             }
@@ -48,7 +84,7 @@ const fetchProps = async (path, maxAttempts = 5) => {
             if (!payload.props || typeof payload.props !== 'object') throw Error('Invalid Shiftino page data');
             return {props: payload.props, url: url.toString()};
         } catch (error) {
-            if (attempt + 1 >= maxAttempts || /SHIFTINO_LOGIN_REQUIRED|SHIFTINO_REQUEST_REJECTED/.test(error.message)) throw error;
+            if (attempt + 1 >= maxAttempts || /SHIFTINO_LOGIN_REQUIRED|SHIFTINO_REQUEST_REJECTED|SHIFTINO_RATE_LIMITED/.test(error.message)) throw error;
             await sleep(Math.max(retryAfter || 0, 2000 * 2 ** attempt + Math.random() * 500));
         }
     }
@@ -62,6 +98,19 @@ const readPage = (value, page, label) => {
         throw Error('Incomplete pagination for ' + label);
     }
     return {rows, last};
+};
+"""
+
+
+_CSRF_HEADERS = """
+const csrfHeaders = () => {
+    const token = document.cookie.split('; ').find(item => item.startsWith('XSRF-TOKEN='));
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
+    const headers = {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'};
+    if (token) headers['X-XSRF-TOKEN'] = decodeURIComponent(token.slice('XSRF-TOKEN='.length));
+    else if (csrf) headers['X-CSRF-TOKEN'] = csrf;
+    else throw Error('SHIFTINO_LOGIN_REQUIRED');
+    return headers;
 };
 """
 
@@ -94,7 +143,7 @@ def retry_call(operation: Callable[[], Any], policy: RetryPolicy | None = None) 
         except Exception as exc:
             if isinstance(exc, SourceError):
                 exc.retry_count = max(exc.retry_count, retries)
-                if exc.code in BROWSER_SESSION_ERRORS or exc.code == "REQUEST_REJECTED":
+                if exc.code in BROWSER_SESSION_ERRORS or exc.code in {"REQUEST_REJECTED", "RATE_LIMITED"}:
                     raise
             if retries >= policy.attempts - 1:
                 raise
@@ -253,9 +302,12 @@ class CdpClient:
     def wait_for_session(self, *, reopen: bool = False, timeout: float = 300) -> dict[str, Any]:
         if not reopen:
             try:
-                return self.admin_tab()
-            except SourceError:
-                pass
+                tab = self.admin_tab()
+                if self._evaluate(tab, _SESSION_READY, timeout=5):
+                    return tab
+            except SourceError as exc:
+                if exc.code == "RATE_LIMITED":
+                    raise
         if self.on_progress:
             self.on_progress("Opening Shiftino in Chrome…")
         try:
@@ -266,10 +318,12 @@ class CdpClient:
             while time.monotonic() < deadline:
                 try:
                     tab = self.admin_tab()
-                    ready = self._evaluate(tab, "document.readyState === 'complete' && Boolean(document.querySelector('#app'))", timeout=5)
+                    ready = self._evaluate(tab, _SESSION_READY, timeout=5)
                     if ready:
                         return tab
                 except SourceError as exc:
+                    if exc.code == "RATE_LIMITED":
+                        raise
                     if exc.code == "CDP_CONNECT_FAILED":
                         self.open_admin_tab()
                 time.sleep(1.5)
@@ -304,6 +358,8 @@ class CdpClient:
                     description = details.get("exception", {}).get("description", details.get("text", "Shiftino returned an error."))
                     if "SHIFTINO_LOGIN_REQUIRED" in description:
                         raise SourceError("Sign in again to continue the Shiftino update.", "LOGIN_REQUIRED")
+                    if "SHIFTINO_RATE_LIMITED " in description:
+                        raise SourceError(description.split("SHIFTINO_RATE_LIMITED ", 1)[1].splitlines()[0], "RATE_LIMITED")
                     if "SHIFTINO_REQUEST_REJECTED" in description:
                         raise SourceError(description.splitlines()[0].split("SHIFTINO_REQUEST_REJECTED ", 1)[-1], "REQUEST_REJECTED")
                     raise SourceError(description.splitlines()[0], "CDP_EVALUATION_FAILED")
@@ -349,6 +405,7 @@ class CdpClient:
         expression = f"""(async () => {{
             const base = {json.dumps(self.origin)}, code = {json.dumps(employee_code)}, active = {json.dumps(active)};
             {_FETCH_INERTIA}
+            {_CSRF_HEADERS}
         """ + """
             const normalize = value => String(value ?? '').trim().toUpperCase()
                 .replace(/[۰-۹]/g, c => c.charCodeAt(0) - 0x6f0)
@@ -368,17 +425,14 @@ class CdpClient:
             };
             const before = await lookup();
             if (before.active === active) return true;
-            const token = document.cookie.split('; ').find(item => item.startsWith('XSRF-TOKEN='));
-            const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
-            const headers = {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'};
-            if (token) headers['X-XSRF-TOKEN'] = decodeURIComponent(token.slice('XSRF-TOKEN='.length));
-            else if (csrf) headers['X-CSRF-TOKEN'] = csrf;
-            else throw Error('SHIFTINO_LOGIN_REQUIRED');
+            const headers = csrfHeaders();
             // This endpoint toggles. Send once, then verify using a fresh directory read.
+            checkCooldown();
             const response = await fetch('/admin/users/' + encodeURIComponent(before.id) + '/toggle-active', {
                 method: 'POST', credentials: 'same-origin', headers, body: '{}',
                 redirect: 'manual', signal: AbortSignal.timeout(30000)
             });
+            if (response.status === 429) recordLimit(response, 0, true);
             if (!response.ok && response.type !== 'opaqueredirect')
                 throw Error('Shiftino rejected the account change (HTTP ' + response.status + ').');
             const after = await lookup();
@@ -389,6 +443,57 @@ class CdpClient:
         if self._evaluate(tab, expression, timeout=100) is not True:
             raise SourceError("Shiftino did not confirm the requested account status.")
 
+    def activate_shift(self, shift: dict) -> str:
+        expected = {key: shift[key] for key in ("id", "task_name", "title", "start_date", "end_date")}
+        expression = f"""(async () => {{
+            const base = {json.dumps(self.origin)}, expected = {json.dumps(expected)};
+            {_FETCH_INERTIA}
+            {_CSRF_HEADERS}
+        """ + """
+            if (location.origin !== base) throw Error('SHIFTINO_LOGIN_REQUIRED');
+            const id = String(expected.id);
+            if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw Error('Invalid Shiftino shift ID.');
+            const path = '/admin/shifts/' + encodeURIComponent(id);
+            const state = async () => {
+                const {props} = await fetchProps(path, 1);
+                const item = props.shift;
+                if (!item || String(item.id) !== id ||
+                    !['title','task_name','start_date','end_date'].every(key => item[key] === expected[key]))
+                    return 'details_changed';
+                if (!Object.hasOwn(item, 'canceled_at')) throw Error('Unknown cancellation status.');
+                if (item.canceled_at) return 'canceled';
+                if ([true, 1, '1'].includes(item.is_active)) return 'active';
+                if ([false, 0, '0'].includes(item.is_active)) return 'inactive';
+                throw Error('Unknown shift activation status.');
+            };
+            return await navigator.locks.request('shiftino-panel-activate-' + id, async () => {
+                const before = await state();
+                if (before === 'active') return 'already_active';
+                if (before !== 'inactive') return before;
+                const headers = csrfHeaders();
+                checkCooldown();
+                let response;
+                // A failed toggle response can still mean the server applied it.
+                // Read back the state even after a timeout, without replaying the POST.
+                try {
+                    response = await fetch(path + '/toggle-active', {method:'POST', headers, body:'{}',
+                        credentials:'same-origin', redirect:'manual', signal:AbortSignal.timeout(30000)});
+                } catch (error) {
+                    if (!(error instanceof TypeError) && error.name !== 'TimeoutError') throw error;
+                }
+                if (response?.status === 429) recordLimit(response, 0, true);
+                await sleep(1000);
+                const after = await state();
+                if (after === 'active') return 'activated';
+                if (after !== 'inactive') return after;
+                return 'not_activated';
+            });
+        })()"""
+        value = self._evaluate(self.wait_for_session(), expression, timeout=110)
+        if value not in ("activated", "already_active", "details_changed", "canceled", "not_activated"):
+            raise SourceError("Shiftino did not confirm the requested shift status.")
+        return value
+
     def shift_export(self, max_bytes: int) -> bytes:
         return self._download_workbook("/admin/shifts/export", max_bytes)
 
@@ -398,14 +503,14 @@ class CdpClient:
     def _download_workbook(self, path: str, max_bytes: int) -> bytes:
         expression = f"""(async () => {{
             const base = {json.dumps(self.origin)};
+            {_RATE_LIMIT}
             if (location.origin !== base) throw Error('SHIFTINO_LOGIN_REQUIRED');
-            const response = await fetch(base + {json.dumps(path)}, {{
-                credentials: 'same-origin', cache: 'no-store', redirect: 'manual',
-                signal: AbortSignal.timeout(90000)
-            }});
+            const response = await fetchRead(base + {json.dumps(path)}, {{
+                credentials: 'same-origin', cache: 'no-store', redirect: 'manual'
+            }}, 90000);
             if (response.type === 'opaqueredirect' || response.status === 401)
                 throw Error('SHIFTINO_LOGIN_REQUIRED');
-            if (response.status === 429 || response.status >= 500)
+            if (response.status >= 500)
                 throw Error('Shiftino export HTTP ' + response.status);
             if (!response.ok)
                 throw Error('SHIFTINO_REQUEST_REJECTED Shiftino export HTTP ' + response.status);
@@ -423,12 +528,12 @@ class CdpClient:
         def download() -> bytes:
             tab = self.wait_for_session()
             try:
-                encoded = self._evaluate(tab, expression, timeout=105)
+                encoded = self._evaluate(tab, expression, timeout=405)
             except SourceError as exc:
                 if exc.code != "LOGIN_REQUIRED":
                     raise
                 tab = self.wait_for_session(reopen=True)
-                encoded = self._evaluate(tab, expression, timeout=105)
+                encoded = self._evaluate(tab, expression, timeout=405)
             try:
                 workbook = base64.b64decode(encoded, validate=True)
             except (TypeError, ValueError) as exc:
@@ -569,8 +674,8 @@ class CdpClient:
             return {{data:reservations,props,raw_payload:props,
               request_url:url,request_params:{{shift_id:id}},source_complete:true,payload_type:'inertia'}};
           }};
-          for(let offset=0;offset<ids.length;offset+=2){{
-            out.push(...await Promise.all(ids.slice(offset,offset+2).map(readReservations)));
+          for(const id of ids){{
+            out.push(await readReservations(id));
             if(out.length<ids.length) await sleep(2200);
           }}return JSON.stringify(out)
         }})()'''
