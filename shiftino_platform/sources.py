@@ -3,6 +3,7 @@
 import base64
 import json
 import random
+import re
 import threading
 import time
 import urllib.request
@@ -116,10 +117,12 @@ const csrfHeaders = () => {
 
 
 class SourceError(RuntimeError):
-    def __init__(self, message: str, code: str = "SOURCE_ERROR", retry_count: int = 0):
+    def __init__(self, message: str, code: str = "SOURCE_ERROR", retry_count: int = 0, *,
+                 retry_after: int | None = None):
         super().__init__(message)
         self.code = code
         self.retry_count = retry_count
+        self.retry_after = retry_after
 
 
 @dataclass(frozen=True)
@@ -359,7 +362,9 @@ class CdpClient:
                     if "SHIFTINO_LOGIN_REQUIRED" in description:
                         raise SourceError("Sign in again to continue the Shiftino update.", "LOGIN_REQUIRED")
                     if "SHIFTINO_RATE_LIMITED " in description:
-                        raise SourceError(description.split("SHIFTINO_RATE_LIMITED ", 1)[1].splitlines()[0], "RATE_LIMITED")
+                        message = description.split("SHIFTINO_RATE_LIMITED ", 1)[1].splitlines()[0]
+                        delay = re.fullmatch(r"Shiftino HTTP 429\. Try again in (\d+) seconds\.", message)
+                        raise SourceError(message, "RATE_LIMITED", retry_after=int(delay[1]) if delay else None)
                     if "SHIFTINO_REQUEST_REJECTED" in description:
                         raise SourceError(description.splitlines()[0].split("SHIFTINO_REQUEST_REJECTED ", 1)[-1], "REQUEST_REJECTED")
                     raise SourceError(description.splitlines()[0], "CDP_EVALUATION_FAILED")
@@ -560,6 +565,14 @@ class CdpClient:
             page["retry_count"] = retries
         return value
 
+    def shift_page(self, params: dict[str, Any], page: int, next_url: str | None = None) -> dict[str, Any]:
+        # A fresh search uses only the batch filters. Pagination links belong to later pages.
+        pages, _ = self._eval(self._paged_expression("shifts", params, page=page,
+                                                     next_url=next_url if page > 1 else None))
+        if len(pages) != 1 or not isinstance(pages[0].get("data"), list):
+            raise SourceError("Shiftino returned an incomplete shift page.", "INCOMPLETE_SOURCE")
+        return pages[0]
+
     def _reservation_pages(self, params: dict[str, Any]) -> list[dict[str, Any]]:
         shift_ids = params.get("shift_ids") or []
         pages = []
@@ -580,15 +593,17 @@ class CdpClient:
                 self.on_progress(None)
         return pages
 
-    def _paged_expression(self, source_key: str, params: dict[str, Any]) -> str:
+    def _paged_expression(self, source_key: str, params: dict[str, Any], *, page: int | None = None,
+                          next_url: str | None = None) -> str:
         path = "/admin/shifts" if source_key == "shifts" else "/admin/attendance"
         preferred = "shifts" if source_key == "shifts" else "bookings"
         return f'''(async()=>{{
           const base={json.dumps(self.origin)}, params={json.dumps(params, ensure_ascii=False)}, out=[];
           {_FETCH_INERTIA}
-          let last=1, nextUrl=null;
-          for(let page=1;page<=last;page++){{
-            if(page>1) await sleep(1800);
+          const first={page or 1}, single={json.dumps(page is not None)};
+          let last=first, nextUrl={json.dumps(next_url)};
+          for(let page=first;page<=last;page++){{
+            if(!single && page>first) await sleep(1800);
             const request=new URL({json.dumps(path)},base);
             if(nextUrl) request.search=new URL(nextUrl,base).search;
             for(const [key,value] of Object.entries(params)) {{
@@ -598,7 +613,8 @@ class CdpClient:
             const {{props,url}}=await fetchProps(request);
             const root=props[{json.dumps(preferred)}];
             const result=readPage(root,page,{json.dumps(preferred)});
-            if(page>1 && result.last!==last) throw Error('Shiftino page count changed during the update');
+            if(single) return JSON.stringify([{{page,last_page:result.last,next_url:root.next_page_url ?? null,data:result.rows}}]);
+            if(page>first && result.last!==last) throw Error('Shiftino page count changed during the update');
             last=result.last;
             nextUrl=root.next_page_url;
             out.push({{page,last_page:last,data:result.rows,props,raw_payload:props,request_url:url,request_params:params,source_complete:page===last,payload_type:'inertia'}});

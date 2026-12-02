@@ -98,6 +98,7 @@ class CapacityOpeningTests(TestCase):
                     if "Morning" in name:
                         self.assertEqual([r[7] for r in rows], [7, 6, 3])
                         self.assertEqual(rows[1][11], "FCNewJoiner")
+                        self.assertTrue(rows[1][1].endswith(" (FCNJ)"))
                         self.assertEqual(rows[1][3:5], ("1405/09/01 07:45:00", "1405/09/01 18:00:00"))
                         self.assertNotEqual(rows[0][1], rows[1][1])
                         self.assertEqual(rows[2][0], "RTS")
@@ -108,6 +109,7 @@ class CapacityOpeningTests(TestCase):
                         self.assertEqual(rows[1][3:6], ("1405/09/30 19:00:00", "1405/10/01 07:00:00", "مرکز لجستیک"))
                         self.assertEqual(rows[1][7:10], (11, 1641600, 75000))
                         self.assertEqual(rows[1][11], "DispatchNewJoiner|NewJoiner")
+                        self.assertEqual(rows[1][1], "دیسپچ مرکز زرند شب (DNJ|NJ)")
 
     def test_large_plan_extends_template_validations_and_empty_period_is_header_only(self):
         rows = [(f"Group{i}", "M", "1405/09/01", "FC", 1, 0, "07:00", "19:00") for i in range(101)]
@@ -119,6 +121,15 @@ class CapacityOpeningTests(TestCase):
                 self.assertIn("VLOOKUP(F102,", sheet.xpath('//*[@r="G102"]/*[local-name()="f"]/text()')[0])
             with closing(load_workbook(io.BytesIO(files.read("shift-opening-Night.xlsx")), read_only=True)) as pm:
                 self.assertEqual(len(list(pm.active.values)), 1)
+
+    def test_literal_group_code_keeps_its_own_shift_title(self):
+        body = plan_bytes(*[(group, "M", "2026-11-22", "FC", 1, 0, "07:00", "19:00")
+                            for group in ("FCNewJoiner", "FCNJ")])
+        with ZipFile(io.BytesIO(opening_files(body, 0))) as files, closing(load_workbook(
+                io.BytesIO(files.read("shift-opening-Morning.xlsx")), read_only=True)) as book:
+            titles = {r[11]: r[1] for r in list(book.active.values)[1:]}
+        self.assertTrue(titles["FCNewJoiner"].endswith(" (FCNJ)"))
+        self.assertTrue(titles["FCNJ"].endswith(" (=FCNJ)"))
 
     def test_http_upload_and_errors(self):
         with closing(Database(":memory:")) as db:
@@ -135,7 +146,7 @@ class CapacityOpeningTests(TestCase):
                         self.assertNotIn(b'name="deposit"', page.read())
                     with urlopen(base + "/shift-opening") as page:
                         deposit, = etree.HTML(page.read()).xpath('//input[@name="deposit"]')
-                        self.assertEqual(deposit.get("value"), "100000")
+                        self.assertEqual(deposit.get("value"), "100,000")
                     night = (*row[:4], 0, 0, None, None, 2, 1, "19:00", "07:00")
                     second = ("Experienced", *row[1:])
                     with patch("shiftino_platform.shift_activation.now", return_value="2026-12-01T22:00:00+00:00"), urlopen(
@@ -163,7 +174,7 @@ class CapacityOpeningTests(TestCase):
                         self.assertEqual(target["template_start"], "1405/09/01 07:00:00")
                         self.assertEqual(target["status"], "pending")
                     with patch("shiftino_platform.admin.CdpClient") as source:
-                        source.return_value.pages.return_value = [{"data": []}]
+                        source.return_value.shift_page.return_value = {"data": [], "last_page": 1}
                         with urlopen(Request(url + "/activate", data=f"batch={batch}&period=AM".encode())) as response:
                             self.assertEqual(json.load(response)["rows"][0]["status"], "not_found")
                         source.return_value.activate_shift.assert_not_called()
@@ -182,13 +193,15 @@ class CapacityOpeningTests(TestCase):
                     self.assertEqual(deleted_file.exception.code, 404)
                     deleted_file.exception.close()
                     self.assertEqual(db.scalar("SELECT COUNT(*) FROM plans"), 2)
-                    with urlopen(Request(url + "?deposit=0", data=plan_bytes(row))) as response:
-                        with ZipFile(io.BytesIO(response.read())) as archive, closing(load_workbook(
-                                io.BytesIO(archive.read("shift-opening-Morning.xlsx")), read_only=True)) as book:
-                            self.assertEqual(book.active["J2"].value, 0)
+                    for amount, expected in (("0", 0), ("250%2C000", 250_000)):
+                        with urlopen(Request(url + "?deposit=" + amount, data=plan_bytes(row))) as response:
+                            with ZipFile(io.BytesIO(response.read())) as archive, closing(load_workbook(
+                                    io.BytesIO(archive.read("shift-opening-Morning.xlsx")), read_only=True)) as book:
+                                self.assertEqual(book.active["J2"].value, expected)
                     for query, body, message in [
                         ("?deposit=", plan_bytes(row), "prepayment"),
                         ("?deposit=2.5", plan_bytes(row), "prepayment"),
+                        ("?deposit=1%2C2", plan_bytes(row), "prepayment"),
                         ("?deposit=1", b"bad", ".xlsx"),
                         ("?deposit=1", plan_bytes((*row[:4], -1, *row[5:])), "row 2"),
                         ("?deposit=1", plan_bytes((*row[:6], "bad", "19:00")), "S1"),

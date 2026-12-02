@@ -2,7 +2,7 @@ import json
 import shutil
 import subprocess
 from unittest import TestCase, skipUnless
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from shiftino_platform import shift_activation
 from shiftino_platform.db import Database
@@ -23,8 +23,11 @@ class ActivationTests(TestCase):
 
     def test_exact_matching_across_pages_file_selection_and_retry(self):
         client = Mock()
-        client.pages.return_value = [{"data": [dict(self.morning, title="Shift", id="similar"), self.night]},
-                                     {"data": [self.morning]}]
+        def page(_params, number, _next_url):
+            rows = {1: [dict(self.morning, title="Shift", id="similar"), self.night], 2: [self.morning]}
+            return {"data": rows[number], "last_page": 2}
+
+        client.shift_page.side_effect = page
         client.activate_shift.return_value = "activated"
         shift_activation.activate(self.db, self.batch, "AM", client)
         client.activate_shift.assert_called_once_with(self.morning)
@@ -49,7 +52,7 @@ class ActivationTests(TestCase):
             ([dict(self.morning, start_date="2026-12-06 07:00:00")], "not_found"),
             ([dict(self.morning, end_date="2026-12-05 18:30:00")], "details_changed"),
         ]:
-            client.pages.return_value = [{"data": shifts}]
+            client.shift_page.return_value = {"data": shifts, "last_page": 1}
             shift_activation.activate(self.db, self.batch, "AM", client)
             self.assertEqual(shift_activation.targets(self.db, self.batch, "AM")[0]["status"], expected)
         client.activate_shift.assert_not_called()
@@ -64,6 +67,74 @@ class ActivationTests(TestCase):
         with self.db.transaction() as conn:
             conn.execute("UPDATE opening_shifts SET status='activated' WHERE batch_id=? AND title='Two'", (batch,))
         self.assertEqual(shift_activation.batches(self.db)[0]["status"], "Active")
+
+    def test_scans_then_activates_each_page_and_waits_after_rate_limit(self):
+        client = Mock()
+        params = {"date_from": "2026-12-05", "date_to": "2026-12-05", "status": ""}
+        next_url = "/admin/shifts?page=2"
+        client.shift_page.side_effect = [
+            {"data": [self.morning], "last_page": 2, "next_url": next_url},
+            {"data": [self.night], "last_page": 2},
+        ]
+        client.activate_shift.side_effect = [
+            "activated", SourceError("Shiftino HTTP 429.", "RATE_LIMITED", retry_after=32), "already_active",
+        ]
+
+        def wait(seconds):
+            self.assertEqual(seconds, 32)
+            job = shift_activation.activation_progress(self.batch, "all")
+            self.assertEqual((job["processed"], job["active"], job["page"]), (1, 1, 2))
+            self.assertGreater(job["retry_after"], 0)
+            self.assertEqual(shift_activation.targets(self.db, self.batch, "AM")[0]["status"], "activated")
+
+        with patch("shiftino_platform.shift_activation.sleep", side_effect=wait):
+            shift_activation.activate(self.db, self.batch, "all", client)
+        self.assertEqual(client.mock_calls, [
+            call.shift_page(params, 1, None), call.activate_shift(self.morning),
+            call.shift_page(params, 2, next_url), call.activate_shift(self.night), call.activate_shift(self.night),
+        ])
+        self.assertEqual(shift_activation.targets(self.db, self.batch, "PM")[0]["status"], "already_active")
+        self.assertIsNone(shift_activation.activation_progress(self.batch, "all"))
+
+    def test_rechecks_unmatched_shift_by_exact_date(self):
+        later = ("Dispatch", self.night["title"], "", "1405/09/15 19:00:00", "1405/09/16 07:00:00")
+        first = ("Dispatch", self.morning["title"], "", "1405/09/14 07:00:00", "1405/09/14 19:00:00")
+        batch = shift_activation.save_batch(self.db, {"AM": [first], "PM": [later]})
+        next_night = dict(self.night, start_date="2026-12-06 19:00:00", end_date="2026-12-07 07:00:00")
+        client = Mock()
+        client.shift_page.side_effect = [
+            {"data": [self.morning], "last_page": 1},
+            {"data": [next_night], "last_page": 1},
+        ]
+        client.activate_shift.return_value = "activated"
+        shift_activation.activate(self.db, batch, "all", client)
+        self.assertEqual(client.shift_page.call_args.args,
+                         ({"date_from": "2026-12-06", "date_to": "2026-12-06", "status": ""}, 1, None))
+        self.assertEqual(shift_activation.targets(self.db, batch, "PM")[0]["status"], "activated")
+
+    @skipUnless(shutil.which("node"), "Node.js is needed to exercise browser JavaScript offline")
+    def test_first_page_request_ignores_open_tab_and_old_pagination(self):
+        client = CdpClient()
+        with patch.object(client, "_eval", return_value=([{"data": []}], 0)) as run:
+            client.shift_page({"date_from": "2026-12-05", "status": ""}, 1,
+                              "/admin/shifts?page=6&status=inactive&search=old")
+        script = """
+        const assert = require('node:assert/strict');
+        const location = new URL(ORIGIN + '/admin/shifts?page=5&search=current');
+        const window = {};
+        const payload = JSON.stringify({props:{shifts:{data:[],current_page:1,last_page:1}}});
+        const DOMParser = class {parseFromString() {return {querySelector:()=>({getAttribute:()=>payload})}}};
+        const fetch = async request => {
+            const url = new URL(request);
+            assert.equal(url.pathname, '/admin/shifts');
+            assert.deepEqual(Object.fromEntries(url.searchParams), {date_from:'2026-12-05', status:'', page:'1'});
+            return new Response('ok');
+        };
+        (EXPR).then(raw => assert.equal(JSON.parse(raw)[0].page, 1))
+            .catch(error => {console.error(error); process.exitCode = 1;});
+        """.replace("ORIGIN", json.dumps(client.origin)).replace("EXPR", run.call_args.args[0])
+        check = subprocess.run(["node", "-"], input=script, text=True, capture_output=True, timeout=10)
+        self.assertEqual(check.returncode, 0, check.stderr)
 
     @skipUnless(shutil.which("node"), "Node.js is needed to exercise browser JavaScript offline")
     def test_live_detail_check_single_post_and_readback(self):

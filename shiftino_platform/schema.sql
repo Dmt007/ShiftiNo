@@ -297,6 +297,18 @@ CREATE TABLE IF NOT EXISTS opening_workbooks (
   PRIMARY KEY(batch_id, period)
 );
 
+CREATE TABLE IF NOT EXISTS reservation_campaigns (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  date_from TEXT NOT NULL,
+  date_to TEXT NOT NULL,
+  minimum_bookings INTEGER NOT NULL CHECK (minimum_bookings > 0),
+  reward_tomans INTEGER NOT NULL CHECK (reward_tomans > 0),
+  budget_tomans INTEGER CHECK (budget_tomans > 0),
+  created_at TEXT NOT NULL,
+  CHECK (date_from <= date_to)
+);
+
 CREATE TABLE IF NOT EXISTS sync_locks (
   lock_key TEXT PRIMARY KEY,
   source_key TEXT NOT NULL,

@@ -9,6 +9,7 @@ a = Analysis(
         ('shifts-template (3).xlsx', '.'),
         ('shiftino_platform/schema.sql', 'shiftino_platform'),
         ('shiftino_platform/assets/shiftino-logo.png', 'shiftino_platform/assets'),
+        ('shiftino_platform/assets/navigation.svg', 'shiftino_platform/assets'),
         ('shiftino_platform/assets/shiftino-warning-sms-template.xlsx', 'shiftino_platform/assets'),
     ],
     hiddenimports=[],

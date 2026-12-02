@@ -17,7 +17,7 @@ from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from persiantools.jdatetime import JalaliDate
 
-from .keys import normalize_key_value
+from .keys import normalize_key_value, whole_toman_digits
 from .plans import PLAN_DIMENSIONS, PLAN_VALUES, plan_entry
 
 
@@ -30,6 +30,17 @@ XML = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 SHEET = "xl/worksheets/sheet1.xml"
 PERIOD_NAMES = {"AM": "Morning", "PM": "Night"}
 DEFAULT_PREPAYMENT_TOMANS = 100_000
+GROUP_TITLE_CODES = {
+    "AfterSales": "AS",
+    "DispatchHighPerformer": "DHP",
+    "DispatchLowPerformer": "DLP",
+    "DispatchNewJoiner": "DNJ",
+    "FCHighPerformer": "FCHP",
+    "FCLowPerformer": "FCLP",
+    "FCNewJoiner": "FCNJ",
+    "NewJoiner": "NJ",
+}
+RESERVED_TITLE_CODES = frozenset(GROUP_TITLE_CODES.values())
 
 
 def _plan_date(value: object) -> date:
@@ -174,7 +185,12 @@ def _shift_rows(totals: dict, addresses: dict, deposit: int) -> dict[str, list]:
         task, title, default_gender, price = PROFILES[dep, site, period]
         if groups:
             # The Shiftino importer identifies a shift by task, title and start time.
-            title += " (" + "|".join(groups) + ")"
+            codes = []
+            for group in groups:
+                # Keep literal group names distinct from the abbreviations.
+                literal = f"={group}" if group in RESERVED_TITLE_CODES or group.startswith("=") else group
+                codes.append(GROUP_TITLE_CODES.get(group, literal))
+            title += " (" + "|".join(codes) + ")"
         if gender != default_gender:
             title += " · " + gender
         end_day = day + timedelta(days=int(end <= start))
@@ -255,8 +271,8 @@ class OpeningFiles:
 
 
 def prepare_opening(payload: bytes, deposit_amount: object) -> OpeningFiles:
-    amount = normalize_key_value(deposit_amount)
-    if not re.fullmatch(r"[0-9]+", amount):
+    amount = whole_toman_digits(deposit_amount)
+    if not amount:
         raise ValueError("Enter the prepayment in whole tomans, zero or greater.")
     deposit = int(amount)
     totals, plans = _read_plan(payload)

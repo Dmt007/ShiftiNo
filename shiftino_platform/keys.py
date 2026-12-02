@@ -58,6 +58,13 @@ def normalize_key_value(value: Any) -> str:
     return _normalize_date_prefix(text)
 
 
+def whole_toman_digits(value: object) -> str:
+    amount = normalize_key_value(value).replace("٬", ",")
+    if re.fullmatch(r"[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+", amount):
+        return amount.replace(",", "")
+    return ""
+
+
 def mobile_for_sms(value: str | None) -> str | None:
     mobile = re.sub(r"[\s()-]", "", (value or "").translate(_DIGITS))
     if mobile.startswith(("+98", "0098")):

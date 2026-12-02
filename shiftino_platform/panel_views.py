@@ -115,8 +115,9 @@ def shift_opening() -> str:
 <label class="file-drop"><input type="file" name="plan" accept=".xlsx" required aria-label="Capacity plan (.xlsx)">
 <span class="sheet-symbol" aria-hidden="true"></span><span class="file-copy"><strong id="plan-file-name">Choose a workbook</strong>
 <span id="plan-file-detail">or drop your .xlsx file here</span></span></label>
-<label class="stage-field">Prepayment for all shifts<span class="amount-field"><input type="number" name="deposit"
-value="{DEFAULT_PREPAYMENT_TOMANS}" min="0" step="1" required aria-label="Prepayment for all shifts in tomans"><span>tomans</span></span></label>
+<label class="stage-field">Prepayment for all shifts<span class="amount-field"><input name="deposit"
+value="{DEFAULT_PREPAYMENT_TOMANS:,}" inputmode="numeric" data-grouped-amount required
+ aria-label="Prepayment for all shifts in tomans"><span>tomans</span></span></label>
 <div class="stage-actions"><button class="primary">Generate and download</button>
 <details class="format-help"><summary>Plan format</summary><p>Use Date, Department, Performance, Gender and Location,
 plus attendance, capacity, start and end for S1 and S2. Performance is the Shiftino group name.
@@ -128,6 +129,9 @@ Use All, Male or Female for Gender and a dash in all four cells for an unused sh
 <form id="activate-shifts" class="stage-form" method="post" action="/api/shift-opening/activate">
 <label class="stage-field">Batch<select name="batch" required disabled><option>Loading batches…</option></select></label>
 <div class="batch-progress" id="batch-progress" hidden><span class="tag"></span><span></span></div>
+<div class="activation-progress" id="activation-progress" hidden>
+<div><label for="activation-meter">Activation progress</label><span id="activation-count"></span></div>
+<progress id="activation-meter" value="0" max="1"></progress></div>
 <div class="stage-actions"><button id="activate-batch" disabled>Activate matching shifts</button>
 <a id="download-batch" hidden>Download workbook</a><button type="button" id="delete-batch" disabled>Delete batch</button></div></form>
 <p class="stage-status" id="activation-status" role="status"></p>
@@ -189,6 +193,13 @@ PLAN_STYLE = """
 .stage-actions button{min-height:44px;padding-inline:16px}
 .batch-progress{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
 .batch-progress[hidden]{display:none}
+.activation-progress>div{display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;color:var(--muted);
+ font-size:12px;font-variant-numeric:tabular-nums}
+.activation-progress progress{display:block;width:100%;height:8px;border:0;border-radius:4px;
+ overflow:hidden;background:var(--track);accent-color:var(--accent)}
+.activation-progress progress::-webkit-progress-bar{background:var(--track)}
+.activation-progress progress::-webkit-progress-value{background:var(--accent)}
+.activation-progress progress::-moz-progress-bar{background:var(--accent)}
 #download-batch{font-size:13px;color:var(--accent-text)}
 #delete-batch{margin-inline-start:auto}
 #delete-batch:not(:disabled){color:var(--bad)}
@@ -244,6 +255,8 @@ const deleteButton = document.querySelector('#delete-batch');
 const batchDownload = document.querySelector('#download-batch');
 const batchSelect = activationForm.elements.batch;
 const progress = document.querySelector('#batch-progress');
+const activationMeter = document.querySelector('#activation-meter');
+const activationCount = document.querySelector('#activation-count');
 const openingForm = document.querySelector('#opening-form');
 const generateButton = openingForm.querySelector('button');
 let savedBatches = [], busy = false;
@@ -251,6 +264,40 @@ const stateLabels = {pending:'Pending', activated:'Activated', already_active:'A
     ambiguous:'Multiple matches', not_found:'Not found', canceled:'Canceled',
     details_changed:'Shift details differ', unconfirmed:'Unconfirmed', not_activated:'Still inactive'};
 
+function showProgress({processed, total, active}) {
+    activationMeter.closest('.activation-progress').hidden = !total;
+    activationMeter.max = total || 1;
+    activationMeter.value = processed;
+    activationCount.textContent = processed + ' / ' + total + ' checked';
+    activationMeter.setAttribute('aria-valuetext', activationCount.textContent + ' · ' + active + ' confirmed active');
+}
+function showRunningProgress(job) {
+    showProgress(job);
+    progress.lastElementChild.textContent = job.active + ' of ' + job.total + ' shifts confirmed active';
+    const page = 'page ' + job.page + (job.pages ? ' of ' + job.pages : '');
+    activationStatus.textContent = job.retry_after
+        ? 'Shiftino is limiting requests. Resuming in ' + job.retry_after + 's…'
+        : (job.recheck ? 'Rechecking unmatched shifts on ' : 'Checking and activating shifts on ') + page + '…';
+}
+function trackProgress(batch, onFinish) {
+    let done = false;
+    let timer;
+    async function poll() {
+        try {
+            const data = await fetchJSON('/api/shift-opening/progress?' + paramsFor(batch));
+            if (!done && data.progress) showRunningProgress(data.progress);
+            else if (!done && onFinish) {
+                done = true;
+                await onFinish();
+            }
+        } catch {
+            // The activation request reports any terminal error.
+        }
+        if (!done) timer = setTimeout(poll, 2000);
+    }
+    poll();
+    return () => { done = true; clearTimeout(timer); };
+}
 function showShiftResults(rows) {
     const counts = new Map(), list = document.createDocumentFragment();
     for (const row of rows) {
@@ -272,6 +319,8 @@ function showShiftResults(rows) {
     }
     activationResults.replaceChildren(list);
     document.querySelector('#shift-result-panel').hidden = !rows.length;
+    showProgress({processed: rows.filter(row => row.status !== 'pending').length, total: rows.length,
+                  active: rows.filter(row => ['activated', 'already_active'].includes(row.status)).length});
     activationStatus.textContent = Array.from(counts, ([key, value]) => key + ': ' + value).join(' · ') || 'No shifts in this file.';
 }
 function selectedBatch() {
@@ -284,6 +333,8 @@ function updateControls() {
     const batch = selectedBatch();
     batchSelect.disabled = busy || !batch;
     activationButton.disabled = busy || !batch || batch.active === batch.count;
+    activationButton.textContent = batch && (batch.active || batch.unconfirmed) && batch.active < batch.count
+        ? 'Retry remaining shifts' : 'Activate matching shifts';
     deleteButton.disabled = busy || !batch;
     generateButton.disabled = busy;
     batchDownload.hidden = !batch?.downloadable;
@@ -311,11 +362,31 @@ async function loadShiftResults() {
     activationStatus.textContent = '';
     updateControls();
     const batch = selectedBatch();
-    if (!batch) return;
+    if (!batch) {
+        showProgress({processed: 0, total: 0, active: 0});
+        return;
+    }
     try {
         const data = await fetchJSON('/api/shift-opening/status?' + paramsFor(batch));
         if (version !== selectionVersion) return;
         showShiftResults(data.rows);
+        if (data.progress) {
+            if (!busy) {
+                busy = true;
+                updateControls();
+                trackProgress(batch, async () => {
+                    try {
+                        await refreshBatches(batchSelect.value);
+                    } catch (error) {
+                        showError(activationStatus, error);
+                    } finally {
+                        busy = false;
+                        updateControls();
+                    }
+                });
+            }
+            showRunningProgress(data.progress);
+        }
     } catch (error) {
         if (version === selectionVersion) {
             activationStatus.dataset.state = 'error';
@@ -347,14 +418,22 @@ async function changeBatch(deleting) {
     busy = true;
     ++selectionVersion;
     updateControls();
-    activationStatus.textContent = deleting ? 'Deleting batch…' : 'Checking Shiftino and activating matching shifts…';
+    activationStatus.textContent = deleting ? 'Deleting batch…' : 'Starting the search on Shiftino page 1…';
     delete activationStatus.dataset.state;
     let failure;
+    let stopTracking;
     try {
         const url = deleting ? '/api/shift-opening/delete' : activationForm.action;
-        await fetchJSON(url, {method:'POST', body:paramsFor(batch)});
+        const request = fetchJSON(url, {method:'POST', body:paramsFor(batch)});
+        if (!deleting) {
+            showProgress({processed: batch.active, total: batch.count, active: batch.active});
+            stopTracking = trackProgress(batch);
+        }
+        await request;
     } catch (error) {
         failure = error;
+    } finally {
+        stopTracking?.();
     }
     try {
         await refreshBatches(batchSelect.value);
@@ -363,7 +442,10 @@ async function changeBatch(deleting) {
     } finally {
         busy = false;
         updateControls();
-        if (failure) showError(activationStatus, failure);
+        if (failure) {
+            if (deleting) showError(activationStatus, failure);
+            else showError(activationStatus, Error(failure.message + ' Confirmed results are saved.'));
+        }
     }
 }
 deleteButton.addEventListener('click', () => changeBatch(true));

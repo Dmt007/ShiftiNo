@@ -17,6 +17,7 @@ from tools.import_shift_export import main as import_shift_export
 ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 HOST = "127.0.0.1"
 PANEL_PORT = 8790
+PANEL_PORT_COUNT = 20
 
 
 class DesktopServer(ThreadingHTTPServer):
@@ -59,7 +60,7 @@ def find_server(version: str) -> tuple[DesktopServer | None, int]:
             self.send_header("X-Shiftino-Build", version)
             self.end_headers()
 
-    for port in range(PANEL_PORT, PANEL_PORT + 10):
+    for port in range(PANEL_PORT, PANEL_PORT + PANEL_PORT_COUNT):
         try:
             return DesktopServer((HOST, port), DesktopHandler), port
         except OSError as exc:
@@ -68,7 +69,7 @@ def find_server(version: str) -> tuple[DesktopServer | None, int]:
         _, running, _ = probe(port, "HEAD", "/api/panel-build")
         if running == version:
             return None, port
-    raise OSError("No available Shiftino panel port in 8790–8799.")
+    raise OSError(f"No available Shiftino panel port in {PANEL_PORT}–{PANEL_PORT + PANEL_PORT_COUNT - 1}.")
 
 
 def earlier_panel_running(port: int) -> bool:

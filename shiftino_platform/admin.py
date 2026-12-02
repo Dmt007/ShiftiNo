@@ -6,6 +6,7 @@ import json
 import os
 import threading
 import time
+from contextlib import closing
 from datetime import datetime, timezone
 from hmac import compare_digest
 from openpyxl import Workbook
@@ -15,7 +16,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 from zoneinfo import ZoneInfo
 
-from . import bulk_sms
+from . import bulk_sms, campaigns
+from .campaign_views import render_campaigns
 from .capacity_opening import DEFAULT_PREPAYMENT_TOMANS, PERIOD_NAMES, prepare_opening
 from . import shift_activation
 from .db import Database
@@ -24,7 +26,7 @@ from .hr_analytics import HR_EXPORT, HR_PATH, HR_VIEWS, hr_report, report_dates
 from .hr_views import render_hr_report
 from .keys import mobile_for_sms
 from .locations import report_location
-from .panel_ui import DATA_UPDATE_SLOT, LOGO_URL, PAGE_SIZE, data_update_badge, layout, link, page_number, paging, table as render_table, with_query
+from .panel_ui import DATA_UPDATE_SLOT, LOGO_URL, NAV_ICONS_URL, PAGE_SIZE, data_update_badge, layout, link, page_number, paging, table as render_table, with_query
 from .panel_views import PLAN_COLUMNS, overview, plans, report, shift_opening, user_group_filter
 from .plans import PLAN_DIMENSIONS, PLAN_VALUES, plan_entry, plan_key, plan_targets
 from .panel_sync import ATTENDANCE_WORKBOOK, LIVE_SOURCES, MAX_WORKBOOK_SIZE, SOURCES, PanelSync, UpdateInProgress, default_range, recover_interrupted_runs, validate_range
@@ -478,6 +480,102 @@ class Handler(BaseHTTPRequestHandler):
                 sheet.auto_filter.ref = sheet.dimensions
         return self.send_workbook(workbook, f"hr-{view}", {"report": view, **fields})
 
+    def serve_campaigns(self, query: dict[str, list[str]], *, form: dict | None = None, error: str = "",
+                        budget_form: dict | None = None) -> None:
+        items = campaigns.index(self.db)
+        lifecycle = query.get("status", [""])[0]
+        if lifecycle not in campaigns.LIFECYCLES:
+            available = {item["lifecycle"] for item in items}
+            lifecycle = next((key for key in ("current", "upcoming", "passed") if key in available), "current")
+        requested = query.get("campaign", [""])[0]
+        selected = next((item for item in items if str(item["id"]) == requested), None)
+        if selected:
+            lifecycle = selected["lifecycle"]
+        summaries = campaigns.summaries(self.db, [item["id"] for item in items if item["lifecycle"] == lifecycle])
+        open_people = selected and any(key in query for key in ("people", "q", "page"))
+        people = campaigns.participants(self.db, selected) if open_people else None
+        if people is not None:
+            summaries[selected["id"]].update(
+                reached=sum(row["progress_status"] == "reached" for row in people),
+                in_progress=sum(row["progress_status"] == "in-progress" for row in people),
+                reached_attendance=sum(row["bonus_eligible"] for row in people),
+                all_attendees=sum(row["attended_shifts"] > 0 for row in people),
+            )
+        status_filter = query.get("people", ["all"])[0]
+        if status_filter not in campaigns.PARTICIPANTS:
+            status_filter = "all"
+        search = query.get("q", [""])[0].strip()[:120]
+        return self.send_body(render_campaigns(items, lifecycle, summaries, selected, people, status_filter,
+                                               query.get("page", ["1"])[0], search, form or {}, error,
+                                               budget_form=budget_form),
+                              400 if error else 200)
+
+    def save_campaign_budget(self) -> None:
+        try:
+            form = {key: values[0] for key, values in parse_qs(self.read_request_text(), keep_blank_values=True).items()}
+            campaign_id = sqlite_id(form.get("campaign", ""), "Choose a campaign.")
+        except (OSError, ValueError) as exc:
+            return self.send_json({"error": str(exc)}, 400)
+        fields = {"campaign": str(campaign_id), "people": form.get("people") or "all", "q": form.get("q", "")}
+        try:
+            budget = campaigns.update_budget(self.db, campaign_id, form.get("budget_tomans", ""))
+        except ValueError as exc:
+            return self.serve_campaigns({key: [value] for key, value in fields.items()}, error=str(exc), budget_form=form)
+        except LookupError as exc:
+            return self.send_json({"error": str(exc)}, 404)
+        self.db.audit("set_reservation_campaign_budget", self.client_address[0], self.path,
+                      {"campaign": campaign_id, "budget_tomans": budget})
+        self.send_response(303)
+        self.send_header("Location", with_query(campaigns.PATH, fields) + "#campaign-budget")
+        self.end_headers()
+
+    def export_campaign(self, query: dict[str, list[str]]) -> None:
+        try:
+            campaign_id = sqlite_id(query.get("campaign", [""])[0], "Choose a campaign.")
+        except ValueError as exc:
+            return self.send_json({"error": str(exc)}, 400)
+        with self.db.transaction():
+            selected = next((item for item in campaigns.index(self.db) if item["id"] == campaign_id), None)
+            if selected:
+                people = campaigns.participants(self.db, selected)
+                counts = campaigns.summaries(self.db, [campaign_id])[campaign_id]
+        if not selected:
+            return self.send_json({"error": "Campaign not found."}, 404)
+        eligible = [row for row in people if row["bonus_eligible"]]
+        potential, actual = campaigns.metric_groups(selected, counts)
+        budget = selected["budget_tomans"]
+        active = counts["active_people"]
+        with closing(Workbook()) as workbook:
+            sheet = workbook.active
+            sheet.title = "Eligible"
+            write_sheet(sheet, campaigns.EXPORT_COLUMNS, eligible)
+            sheet.auto_filter.ref = sheet.dimensions
+            summary = workbook.create_sheet("Campaign")
+            details = [("Campaign", selected["name"]), ("Start date", selected["date_from"]),
+                       ("End date", selected["date_to"]),
+                       ("Minimum attended shifts", selected["minimum_bookings"]),
+                       ("Bonus per person (tomans)", selected["reward_tomans"]), ("Bonus eligible", len(eligible)),
+                       ("Earned bonus (tomans)", actual["bonus"]), ("Active people", active),
+                       ("Active people with attendance", counts["attended_people"]),
+                       ("Engagement rate", actual["engagement_rate"]),
+                       ("Budget (tomans)", budget), ("Budget usage", actual["budget_usage"]),
+                       ("People with attendance", actual["people"]),
+                       ("People who reached the attendance target", len(eligible)),
+                       ("Reach rate", actual["reach_rate"]),
+                       ("People with enough reservations", counts["reached"]),
+                       ("Potential bonus (tomans)", potential["bonus"]),
+                       ("Potential budget usage", potential["budget_usage"]),
+                       ("Potential engagement rate", potential["engagement_rate"]),
+                       ("Potential reach rate", potential["reach_rate"]),
+                       ("Potential people at target", potential["reached"])]
+            write_sheet(summary, {"field": "Field", "value": "Value"},
+                        [{"field": field, "value": value} for field, value in details])
+            for row, (field, _) in enumerate(details, 2):
+                if field in {"Engagement rate", "Budget usage", "Reach rate", "Potential budget usage",
+                             "Potential engagement rate", "Potential reach rate"}:
+                    summary.cell(row, 2).number_format = "0.0%"
+            return self.send_workbook(workbook, f"campaign-{campaign_id}-eligible", {"campaign": campaign_id, "rows": len(eligible)})
+
     def serve_warning_report(self, fields: dict, *, error: str = "", status: int = 200) -> None:
         batches = self.db.rows("""SELECT b.*, COUNT(w.mobile) AS recipient_count, COUNT(w.sent_at) AS sent_count
             FROM warning_batches b JOIN warning_recipients w ON w.batch_id=b.id
@@ -586,6 +684,20 @@ class Handler(BaseHTTPRequestHandler):
         if not self._same_origin_write():
             return self.send_json({"error": "Submit changes from the Shiftino panel."}, 403)
         parsed = urlparse(self.path)
+        if parsed.path == campaigns.BUDGET_PATH:
+            return self.save_campaign_budget()
+        if parsed.path == campaigns.PATH:
+            form = {}
+            try:
+                form = {key: values[0] for key, values in parse_qs(self.read_request_text(), keep_blank_values=True).items()}
+                campaign = campaigns.create(self.db, form)
+            except (OSError, ValueError) as exc:
+                return self.serve_campaigns({}, form=form, error=str(exc))
+            self.db.audit("create_reservation_campaign", self.client_address[0], self.path, {"campaign": campaign})
+            self.send_response(303)
+            self.send_header("Location", with_query(campaigns.PATH, {"campaign": campaign}))
+            self.end_headers()
+            return
         if parsed.path == bulk_sms.NOTICE_GENDER_PATH:
             try:
                 form = parse_qs(self.read_request_text())
@@ -658,13 +770,21 @@ class Handler(BaseHTTPRequestHandler):
                 period = form.get("period", ["all"])[0]
                 if parsed.path.endswith("/delete"):
                     shift_activation.delete_batch(self.db, batch, period)
-                    return self.send_json({"deleted": True})
-                shift_activation.activate(self.db, batch, period, CdpClient())
+                    result = {"deleted": True}
+                else:
+                    shift_activation.activate(self.db, batch, period, CdpClient())
+                    result = {"rows": shift_activation.targets(self.db, batch, period)}
+                status = 200
             except ValueError as exc:
-                return self.send_json({"error": str(exc)}, 400)
+                result, status = {"error": str(exc)}, 400
             except SourceError as exc:
-                return self.send_json({"error": str(exc)}, 409 if exc.code == "ACTIVATION_BUSY" else 502)
-            return self.send_json({"rows": shift_activation.targets(self.db, batch, period)})
+                status = {"ACTIVATION_BUSY": 409, "RATE_LIMITED": 429}.get(exc.code, 502)
+                result = {"error": str(exc), "code": exc.code}
+            try:
+                return self.send_json(result, status)
+            except ConnectionError:
+                # The browser can reload while the activation finishes.
+                return
         if parsed.path == "/plans":
             try:
                 form = parse_qs(self.read_request_text())
@@ -777,6 +897,10 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         query = parse_qs(parsed.query)
         requested_page = query.get("page", ["1"])[0]
+        if path == campaigns.PATH:
+            return self.serve_campaigns(query)
+        if path == campaigns.EXPORT:
+            return self.export_campaign(query)
         if path == "/shift-opening":
             return self.send_body(shift_opening())
         if path == "/api/shift-opening/batches":
@@ -800,10 +924,14 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(workbook)
             return
-        if path == "/api/shift-opening/status":
+        if path in {"/api/shift-opening/status", "/api/shift-opening/progress"}:
             try:
                 batch = sqlite_id(query.get("batch", [""])[0], "Choose a template batch.")
-                return self.send_json({"rows": shift_activation.targets(self.db, batch, query.get("period", ["all"])[0])})
+                period = query.get("period", ["all"])[0]
+                job = shift_activation.activation_progress(batch, period)
+                if path.endswith("/progress"):
+                    return self.send_json({"progress": job})
+                return self.send_json({"rows": shift_activation.targets(self.db, batch, period), "progress": job})
             except ValueError as exc:
                 return self.send_json({"error": str(exc)}, 400)
         if path == bulk_sms.PATH:
@@ -812,6 +940,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == LOGO_URL:
             logo = Path(__file__).with_name("assets") / "shiftino-logo.png"
             return self.send_body(logo.read_bytes(), content_type="image/png")
+        if path == NAV_ICONS_URL:
+            icons = Path(__file__).with_name("assets") / "navigation.svg"
+            return self.send_body(icons.read_bytes(), content_type="image/svg+xml")
         if path == "/":
             self.db.audit("view_dashboard", self.client_address[0], self.path, {})
             return self.send_body(overview(dashboard(self.db)))

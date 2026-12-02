@@ -128,6 +128,9 @@ class Database:
                 "capacity_plan_value": "INTEGER CHECK (capacity_plan_value >= 0)",
                 "attendance_plan_value": "INTEGER CHECK (attendance_plan_value >= 0)",
             },
+            "reservation_campaigns": {
+                "budget_tomans": "INTEGER CHECK (budget_tomans > 0)",
+            },
             "shifts": {
                 "location_code": "TEXT",
                 "location_name": "TEXT",

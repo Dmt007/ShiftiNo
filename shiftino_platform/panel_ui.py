@@ -6,15 +6,32 @@ from urllib.parse import urlencode
 
 
 NAVIGATION = (
-    ("Workspace", (("/", "Overview"), ("/sync", "Update data"), ("/plans", "Daily plans"),
-                   ("/shift-opening", "Shift openning"), ("/bulk-sms", "Bulk SMS"))),
-    ("Reports", (("/hr-analytics", "HR analytics"), ("/shift-performance", "Shift performance"), ("/performance", "People performance"), ("/attendance-audit", "Attendance audit"), ("/attendance-warnings", "Attendance warnings"))),
-    ("Records", (("/shifts", "Shifts"), ("/reservations", "Reservations"), ("/attendance", "Attendance"), ("/users", "Users"), ("/groups", "Groups"))),
-    ("System", (("/sync-runs", "Sync runs"), ("/issues", "Data quality"), ("/snapshots", "Raw snapshots"), ("/history", "Entity history"), ("/audit", "Audit log"))),
+    ("Workspace", (
+        ("/", "Overview", "layout-dashboard"), ("/sync", "Update data", "refresh-cw"),
+        ("/plans", "Daily plans", "calendar-days"), ("/shift-opening", "Shift openning", "calendar-plus"),
+        ("/campaigns", "Campaigns", "trophy"), ("/bulk-sms", "Bulk SMS", "message-square"),
+    )),
+    ("Reports", (
+        ("/hr-analytics", "HR analytics", "chart-no-axes-column-increasing"),
+        ("/shift-performance", "Shift performance", "chart-column"),
+        ("/performance", "People performance", "users-round"), ("/attendance-audit", "Attendance audit", "clipboard-check"),
+        ("/attendance-warnings", "Attendance warnings", "bell-ring"),
+    )),
+    ("Records", (
+        ("/shifts", "Shifts", "calendar-clock"), ("/reservations", "Reservations", "ticket-check"),
+        ("/attendance", "Attendance", "user-round-check"), ("/users", "Users", "user-round"),
+        ("/groups", "Groups", "contact-round"),
+    )),
+    ("System", (
+        ("/sync-runs", "Sync runs", "list-restart"), ("/issues", "Data quality", "shield-check"),
+        ("/snapshots", "Raw snapshots", "database"), ("/history", "Entity history", "history"),
+        ("/audit", "Audit log", "scroll-text"),
+    )),
 )
 
 PAGE_SIZE = 50
 LOGO_URL = "/assets/shiftino-logo.png"
+NAV_ICONS_URL = "/assets/navigation.svg"
 DATA_UPDATE_SLOT = "<!-- last-data-update -->"
 
 
@@ -38,15 +55,22 @@ def with_query(path: str, fields: dict) -> str:
     return f"{path}?{query}" if query else path
 
 
+def nav_icon(name: str) -> str:
+    return (f'<svg class="nav-icon" width="17" height="17" aria-hidden="true" focusable="false">'
+            f'<use href="{NAV_ICONS_URL}#{name}"></use></svg>')
+
+
 def layout(path: str, title: str, description: str, content: str, *, actions: str = "", style: str = "", script: str = "") -> str:
     current = ' aria-current="page"'
     groups = "".join(
-        f'<section class="nav-group"><p>{group}</p>'
-        + "".join(f'<a href="{href}"{current if href == path else ""}>{label}</a>' for href, label in links)
+        f'<section class="nav-group" aria-labelledby="nav-{group}"><h2 id="nav-{group}">{group}</h2>'
+        + "".join(f'<a href="{href}"{current if href == path else ""}>{nav_icon(icon)}{label}</a>'
+                  for href, label, icon in links)
         + '</section>'
         for group, links in NAVIGATION
     )
     intro = f'<p>{escape(description)}</p>' if description else ""
+    amount_script = GROUPED_AMOUNT_SCRIPT if "data-grouped-amount" in content else ""
     tools = f"""<div class="page-actions">{actions}
 <button class="theme-toggle" type="button" aria-pressed="false" hidden>Dark mode<span class="theme-track" aria-hidden="true"></span></button>
 </div>"""
@@ -56,13 +80,13 @@ def layout(path: str, title: str, description: str, content: str, *, actions: st
 <title>{escape(title)} · Shiftino</title><script>{THEME_SCRIPT}</script><style>{STYLE}{style}</style></head><body>
 <a class="skip" href="#main">Skip to content</a>
 <div class="app">
-<aside class="app-nav"><a class="brand" href="/"><img src="{LOGO_URL}" width="40" height="40" alt="">Shiftino</a>
-<button class="menu-toggle" type="button" aria-controls="workspace-nav" aria-expanded="false">Menu</button>
+<aside class="app-nav"><div class="nav-head"><a class="brand" href="/"><img src="{LOGO_URL}" width="40" height="40" alt="">Shiftino</a>
+<button class="menu-toggle" type="button" aria-controls="workspace-nav" aria-expanded="false">{nav_icon("menu")}Menu</button></div>
 <nav id="workspace-nav" aria-label="Workspace">{groups}</nav></aside>
 <main id="main" class="main">
 <header class="page-head"><div><h1>{escape(title)}</h1>{intro}{DATA_UPDATE_SLOT}</div>{tools}</header>
 {content}
-</main></div><script>{MENU_SCRIPT}{script}</script></body></html>"""
+</main></div><script>{MENU_SCRIPT}{amount_script}{script}</script></body></html>"""
 
 
 def stats(items: tuple[tuple[str, object, str], ...]) -> str:
@@ -259,10 +283,59 @@ MENU_SCRIPT = """
 (() => {
     const toggle = document.querySelector('.menu-toggle');
     const nav = document.querySelector('.app-nav');
+    const links = document.getElementById('workspace-nav');
     toggle.addEventListener('click', () => {
         const expanded = nav.toggleAttribute('data-expanded');
         toggle.setAttribute('aria-expanded', String(expanded));
     });
+    nav.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && toggle.offsetWidth && nav.hasAttribute('data-expanded')) {
+            nav.removeAttribute('data-expanded');
+            toggle.setAttribute('aria-expanded', 'false');
+            toggle.focus();
+        }
+    });
+    const current = links.querySelector('[aria-current="page"]');
+    if (current && !toggle.offsetWidth) {
+        const bottom = current.getBoundingClientRect().bottom - links.getBoundingClientRect().bottom;
+        if (bottom > 0) links.scrollTop += bottom + 12;
+    }
+})();
+"""
+
+
+GROUPED_AMOUNT_SCRIPT = r"""
+(() => {
+    const normalize = value => value.replace(/[۰-۹٠-٩]/g, digit =>
+        (digit >= '۰' ? '۰۱۲۳۴۵۶۷۸۹' : '٠١٢٣٤٥٦٧٨٩').indexOf(digit)).replace(/٬/g, ',');
+    function format(event) {
+        if (event.isComposing) return;
+        const field = event.currentTarget;
+        const value = normalize(field.value);
+        if (!/^[0-9,]*$/.test(value)) return;
+        if (['insertFromPaste', 'insertFromDrop'].includes(event.inputType)
+            && !/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(value)) return;
+        const before = value.slice(0, field.selectionStart).replace(/,/g, '').length;
+        const formatted = value.replace(/,/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+        if (formatted === field.value) return;
+        field.value = formatted;
+        let caret = 0, digits = 0;
+        while (digits < before && caret < formatted.length) {
+            if (formatted[caret++] !== ',') digits++;
+        }
+        if (event.inputType === 'deleteContentForward' && formatted[caret] === ',') caret++;
+        field.setSelectionRange(caret, caret);
+    }
+    for (const field of document.querySelectorAll('[data-grouped-amount]')) {
+        field.addEventListener('keydown', event => {
+            if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || field.selectionStart !== field.selectionEnd) return;
+            const caret = field.selectionStart;
+            if (event.key === 'Delete' && field.value[caret] === ',') field.setSelectionRange(caret + 1, caret + 1);
+            if (event.key === 'Backspace' && field.value[caret - 1] === ',') field.setSelectionRange(caret - 1, caret - 1);
+        });
+        field.addEventListener('input', format);
+        field.addEventListener('compositionend', format);
+    }
 })();
 """
 
@@ -293,16 +366,29 @@ button,input,select{font:inherit}
 :focus-visible{outline:2px solid var(--focus);outline-offset:3px}
 .skip{position:fixed;top:8px;left:8px;z-index:10;background:var(--surface);padding:10px;transform:translateY(-160%)}
 .skip:focus{transform:none}
-.app{display:grid;grid-template-columns:218px minmax(0,1fr);min-height:100vh}
-.app-nav{position:sticky;top:0;height:100dvh;overflow:auto;padding:18px 14px;background:var(--sidebar);color:var(--sidebar-ink);border-right:1px solid var(--sidebar-border)}
-.brand{display:flex;align-items:center;gap:5px;color:var(--ink);text-decoration:none;font-size:21px;font-weight:750;letter-spacing:-.04em;margin:0 4px 20px}
+.app{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}
+.app-nav{position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;min-width:0;background:var(--sidebar);
+ color:var(--sidebar-ink);border-inline-end:1px solid var(--sidebar-border)}
+.nav-head{flex:none;display:flex;align-items:center;justify-content:space-between;padding:12px 20px;border-bottom:1px solid var(--sidebar-border)}
+.brand{display:inline-flex;align-items:center;gap:7px;color:var(--ink);text-decoration:none;font-size:22px;font-weight:750;letter-spacing:-.045em;line-height:1}
 .brand img{display:block;object-fit:contain;flex:none}
-.nav-group{margin:0 0 13px}
-.nav-group p{margin:0 10px 4px;color:var(--muted);font-size:11px;font-weight:650}
-.nav-group a{display:flex;align-items:center;min-height:35px;margin:1px 0;padding:6px 10px;border-radius:7px;color:var(--sidebar-ink);text-decoration:none;white-space:nowrap;font-size:13px}
-.nav-group a:hover{background:var(--accent-tint);color:var(--accent-text)}
-.nav-group a[aria-current]{font-weight:700;background:var(--accent-tint);color:var(--accent);box-shadow:inset 2px 0 var(--accent)}
-.menu-toggle{display:none}
+#workspace-nav{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px 12px 20px;scrollbar-width:thin;
+ scrollbar-color:var(--field-border) transparent}
+.nav-group+.nav-group{margin-top:16px}
+.nav-group h2{display:flex;align-items:center;gap:10px;margin:0 10px 6px;font-size:11px;line-height:16px;
+ font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.nav-group h2::after{content:"";flex:1;height:1px;background:var(--sidebar-border)}
+.nav-group a{position:relative;display:flex;align-items:center;gap:11px;min-height:34px;padding:5px 11px;border-radius:7px;
+ color:var(--sidebar-ink);font-size:14px;line-height:20px;font-weight:500;text-decoration:none}
+.nav-icon{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.nav-group a .nav-icon{color:var(--muted)}
+.nav-group a:hover{background:var(--table-header);color:var(--ink)}
+.nav-group a:hover .nav-icon,.nav-group a[aria-current] .nav-icon{color:inherit}
+.nav-group a[aria-current]{background:var(--accent-tint);color:var(--accent-text);font-weight:650;
+ box-shadow:inset 0 0 0 1px var(--accent-border)}
+.nav-group a[aria-current]::before{content:"";position:absolute;inset-inline-start:0;top:8px;bottom:8px;width:3px;
+ border-radius:3px;background:var(--accent)}
+.app-nav .menu-toggle{display:none}
 .main{width:100%;max-width:1640px;min-width:0;padding:28px clamp(18px,3vw,42px) 44px}
 .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:0 0 20px}
 .page-head h1{margin:0;color:var(--ink);font-size:clamp(24px,3vw,32px);line-height:1.15;letter-spacing:-.04em;text-wrap:balance}
@@ -367,17 +453,23 @@ td.task-name bdi{display:block;min-width:75px;max-width:140px;white-space:normal
 .pagination{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;color:var(--muted);font-size:12px}
 .export-links{margin-top:10px}
 @media(max-width:1060px){.dashboard-split{grid-template-columns:1fr}}
+@media(min-width:801px) and (max-height:820px){
+ #workspace-nav{padding-block:12px}.nav-group+.nav-group{margin-top:12px}.nav-group a{min-height:30px}
+}
 @media(max-width:800px){
  .app{grid-template-columns:minmax(0,1fr)}
- .app-nav{position:static;height:auto;padding:10px 14px;display:grid;grid-template-columns:1fr auto;align-items:center;border-right:0;border-bottom:1px solid var(--sidebar-border)}
- .brand{margin:0}.brand img{width:34px;height:34px}
- .app-nav .menu-toggle{display:inline-flex}
- .app-nav nav{display:none;grid-column:1/-1}
- .app-nav[data-expanded] nav{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
- .nav-group{margin:0}.nav-group a{min-height:40px;padding:6px 8px}
+ .app-nav{position:static;height:auto;border-inline-end:0}
+ .nav-head{padding:9px 14px}.brand img{width:34px;height:34px}
+ .app-nav .menu-toggle{display:inline-flex;gap:8px;min-height:44px;color:var(--sidebar-ink);border-color:var(--field-border)}
+ .app-nav .menu-toggle[aria-expanded="true"]{color:var(--accent-text);background:var(--accent-tint);border-color:var(--accent-border)}
+ #workspace-nav{display:none;max-height:calc(100dvh - 64px)}
+ .app-nav[data-expanded] #workspace-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;
+  border-bottom:1px solid var(--sidebar-border)}
+ .nav-group+.nav-group{margin-top:0}.nav-group a{min-height:44px}
  .main{padding:19px 14px 32px}.page-head{align-items:flex-start}
 }
 @media(max-width:540px){
+ .app-nav[data-expanded] #workspace-nav{grid-template-columns:minmax(0,1fr)}
  .page-head{flex-direction:column;gap:10px;margin-bottom:14px}
  .stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
  .filters{align-items:stretch}.filters label{flex:1;min-width:134px}

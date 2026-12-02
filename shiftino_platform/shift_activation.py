@@ -3,16 +3,19 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime
 from threading import Lock
+from time import monotonic, sleep
 
 from persiantools.jdatetime import JalaliDate
 
 from .capacity_opening import PERIOD_NAMES
 from .db import Database, now
 from .report_dimensions import TEHRAN, tehran_wall_time
-from .sources import CdpClient, SourceError, flatten_pages
+from .sources import CdpClient, SourceError
 
 
 _ACTIVATING = Lock()
+_progress = None
+_CONFIRMED = {"activated", "already_active"}
 
 
 def _gregorian(template_stamp: str) -> str:
@@ -79,45 +82,120 @@ def targets(db: Database, batch: int, period: str) -> list[dict]:
         ORDER BY start_at,id""", (batch, period, period))
 
 
+def activation_progress(batch: int, period: str) -> dict | None:
+    job = _progress
+    if job is None or job["batch"] != batch or job["period"] not in (period, "all"):
+        return None
+    snapshot = job.copy()
+    retry_at = snapshot.pop("retry_at")
+    snapshot["retry_after"] = max(0, int(retry_at - monotonic() + 0.999))
+    return snapshot
+
+
+def _activate_pending(db: Database, client: CdpClient, pending: list[dict], job: dict) -> None:
+    remaining = {row["id"]: row for row in pending}
+    changed = {}
+    wait_left = 180
+    retries_left = 3
+
+    def call(operation, *args):
+        nonlocal wait_left, retries_left
+        while True:
+            try:
+                return operation(*args)
+            except SourceError as exc:
+                delay = exc.retry_after
+                if exc.code != "RATE_LIMITED" or not delay or delay > wait_left or not retries_left:
+                    raise
+                wait_left -= delay
+                retries_left -= 1
+                job["retry_at"] = monotonic() + delay
+                try:
+                    sleep(delay)
+                finally:
+                    job["retry_at"] = 0
+
+    def save(row_id, status, sid=None, message=""):
+        with db.transaction() as conn:
+            conn.execute("UPDATE opening_shifts SET status=?,message=?,shift_id=? WHERE id=?",
+                         (status, message, sid, row_id))
+        remaining.pop(row_id)
+        job["processed"] += 1
+        if status in _CONFIRMED:
+            job["active"] += 1
+
+    def scan(first_day, last_day, *, recheck=False):
+        params = {"date_from": first_day, "date_to": last_day, "status": ""}
+        next_url = None
+        for page in range(1, 501):
+            job.update(page=page, pages=None, recheck=recheck)
+            result = call(client.shift_page, params, page, next_url)
+            last = result["last_page"]
+            job["pages"] = last
+            for row_id, candidates in _page_matches(result["data"], remaining, first_day, last_day):
+                row = remaining[row_id]
+                if len(candidates) != 1:
+                    save(row_id, "ambiguous")
+                    continue
+                sid, shift = next(iter(candidates.items()))
+                if shift.get("task_name") != row["task"] or tehran_wall_time(shift.get("end_date")) != row["end_at"]:
+                    changed[row_id] = sid
+                    continue
+                try:
+                    status = call(client.activate_shift, shift)
+                except SourceError as exc:
+                    save(row_id, "unconfirmed", sid, str(exc))
+                    raise
+                save(row_id, status, sid)
+            if not any(first_day <= row["start_at"][:10] <= last_day for row in remaining.values()) or page >= last:
+                return page
+            next_url = result.get("next_url")
+
+    dates = [row["start_at"][:10] for row in pending]
+    pages = scan(min(dates), max(dates))
+    if pages > 1 or min(dates) != max(dates):
+        for day in sorted({row["start_at"][:10] for row in remaining.values()}):
+            scan(day, day, recheck=True)
+    for row_id, row in list(remaining.items()):
+        if row_id in changed:
+            save(row_id, "details_changed", changed[row_id])
+        elif row["status"] == "unconfirmed":
+            save(row_id, "unconfirmed", row["shift_id"], row["message"])
+        else:
+            save(row_id, "not_found")
+
+
+def _page_matches(shifts: list, remaining: dict, first_day: str, last_day: str):
+    matches = defaultdict(dict)
+    for shift in shifts:
+        if not isinstance(shift, dict) or not shift.get("id") or not shift.get("title") or not shift.get("start_date"):
+            raise SourceError("Shiftino returned an incomplete shift list. Try the activation again.")
+        start = tehran_wall_time(shift["start_date"])
+        if start is None:
+            raise SourceError("Shiftino returned a shift with an invalid start time.", "INCOMPLETE_SOURCE")
+        key = (shift["title"], start)
+        matches[key][str(shift["id"])] = shift
+    for row_id, row in list(remaining.items()):
+        if first_day <= row["start_at"][:10] <= last_day:
+            candidates = matches.get((row["title"], row["start_at"]))
+            if candidates:
+                yield row_id, candidates
+
+
 def activate(db: Database, batch: int, period: str, client: CdpClient) -> None:
+    global _progress
     if not _ACTIVATING.acquire(blocking=False):
         raise SourceError("A shift activation is already running.", "ACTIVATION_BUSY")
     try:
         rows = targets(db, batch, period)
         if not rows:
             raise ValueError("This batch has no saved shifts to activate.")
-        pending = [row for row in rows if row["status"] not in {"activated", "already_active"}]
-        if not pending:
-            return
-        dates = [row["start_at"][:10] for row in pending]
-        pages = client.pages("shifts", {"date_from": min(dates), "date_to": max(dates), "status": ""})
-        matches = defaultdict(dict)
-        for shift in flatten_pages(pages):
-            if not isinstance(shift, dict) or not shift.get("id") or not shift.get("title") or not shift.get("start_date"):
-                raise SourceError("Shiftino returned an incomplete shift list. Try the activation again.")
-            key = (shift["title"], tehran_wall_time(shift["start_date"]))
-            matches[key][str(shift["id"])] = shift
-        for row in pending:
-            candidates = matches[row["title"], row["start_at"]]
-            sid = None
-            if not candidates:
-                status = "not_found"
-            elif len(candidates) != 1:
-                status = "ambiguous"
-            else:
-                sid, shift = next(iter(candidates.items()))
-                if shift.get("task_name") != row["task"] or tehran_wall_time(shift.get("end_date")) != row["end_at"]:
-                    status = "details_changed"
-                else:
-                    try:
-                        status = client.activate_shift(shift)
-                    except SourceError as exc:
-                        with db.transaction() as conn:
-                            conn.execute("UPDATE opening_shifts SET status='unconfirmed',message=?,shift_id=? WHERE id=?",
-                                         (str(exc), sid, row["id"]))
-                        raise
-            with db.transaction() as conn:
-                conn.execute("UPDATE opening_shifts SET status=?,message='',shift_id=? WHERE id=?",
-                             (status, sid, row["id"]))
+        pending = [row for row in rows if row["status"] not in _CONFIRMED]
+        if pending:
+            active = len(rows) - len(pending)
+            _progress = {"batch": batch, "period": period, "active": active, "processed": active, "total": len(rows),
+                         "page": 1, "pages": None, "recheck": False, "retry_at": 0}
+            _activate_pending(db, client, pending, _progress)
     finally:
+        _progress = None
         _ACTIVATING.release()
