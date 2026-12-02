@@ -1031,19 +1031,24 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_workbook(workbook, path[1:], {"table": source, "rows": len(rows), "query": query})
 
 
-def serve(db: Database, host: str = "127.0.0.1", port: int = 8790) -> None:
-    Handler.db = db
-    with ThreadingHTTPServer((host, port), Handler) as server:
-        recover_interrupted_runs(db)
+def run_panel(db: Database, server: ThreadingHTTPServer, *, should_sync=lambda: True) -> None:
+    server.RequestHandlerClass.db = db
+    recover_interrupted_runs(db)
 
-        def daily_sync():
-            while True:
-                time.sleep(86400)
+    def daily_sync():
+        while True:
+            time.sleep(86400)
+            if should_sync():
                 try:
                     PanelSync(db).start(*default_range(), LIVE_SOURCES)
                 except UpdateInProgress:
                     continue
 
-        threading.Thread(target=daily_sync, daemon=True).start()
-        print(f"Shiftino admin panel: http://{host}:{port}")
-        server.serve_forever()
+    threading.Thread(target=daily_sync, daemon=True).start()
+    print(f"Shiftino admin panel: http://{server.server_name}:{server.server_port}")
+    server.serve_forever()
+
+
+def serve(db: Database, host: str = "127.0.0.1", port: int = 8790) -> None:
+    with ThreadingHTTPServer((host, port), Handler) as server:
+        run_panel(db, server)

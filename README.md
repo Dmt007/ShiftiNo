@@ -25,7 +25,7 @@ python -m pip install -r requirements.txt
 python start_shiftino_panel.py
 ```
 
-پنل در `http://127.0.0.1:8790` اجرا می‌شود.
+پورت پیش‌فرض پنل محلی ۸۷۹۰ است. اگر نسخهٔ دیگری آن را اشغال کرده باشد، راه‌انداز صفحهٔ **Daily plans** نسخهٔ جدید را روی اولین پورت آزاد بعدی باز می‌کند. برای ورود دوباره، فایل اجرایی را باز کنید تا مرورگر به همان نسخه وصل شود.
 
 تست‌های محلی با `python -m unittest discover -s tests -v` اجرا می‌شوند. برای ساخت نسخهٔ ویندوز از `python -m PyInstaller --noconfirm ShiftinoPanel.spec` با PyInstaller نصب‌شده استفاده کنید. فایل اجرایی در `dist/` ساخته می‌شود.
 
