@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -17,7 +18,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from persiantools.jdatetime import JalaliDate
 
 from .keys import normalize_key_value
-from .plans import plan_entry
+from .plans import PLAN_DIMENSIONS, PLAN_VALUES, plan_entry
 
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "shifts-template (3).xlsx"
@@ -27,6 +28,8 @@ HEADER_ALIASES = {"s1t start": "s1 start", "s2t start": "s2 start"}
 GENDERS = {"all": "همه", "male": "ویژه آقایان", "female": "ویژه بانوان"}
 XML = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 SHEET = "xl/worksheets/sheet1.xml"
+PERIOD_NAMES = {"AM": "Morning", "PM": "Night"}
+DEFAULT_PREPAYMENT_TOMANS = 100_000
 
 
 def _plan_date(value: object) -> date:
@@ -68,7 +71,7 @@ def _slot_value(value: object) -> object:
     return value
 
 
-def _add_row(totals: dict, row: dict) -> None:
+def _add_row(totals: dict, daily: dict, row: dict) -> None:
     day = _plan_date(row["Date"])
     site = next((name for name, label in SITE_LABELS.items() if label == row["Location"]), row["Location"])
     for slot, period in (("S1", "AM"), ("S2", "PM")):
@@ -81,14 +84,19 @@ def _add_row(totals: dict, row: dict) -> None:
             plan = plan_entry((day, row["Department"], site, period), capacity, attendance)
             if "capacity_plan_value" not in plan:
                 raise ValueError("Capacity is required for a populated shift.")
+            if plan["department"] == "AS":
+                plan["department"] = "RTS"
+            key = tuple(plan[field] for field in PLAN_DIMENSIONS)
+            targets = daily.setdefault(key, {})
+            for field in PLAN_VALUES:
+                if field in plan:
+                    targets[field] = targets.get(field, 0) + plan[field]
             if not plan["capacity_plan_value"]:
                 continue
             dep = plan["department"]
-            if dep == "AS":
-                dep = "RTS"
             location = plan["location_code"]
             if (dep, location, period) not in PROFILES:
-                raise ValueError(f"No opening template for {dep} / {location} / {period}.")
+                raise ValueError(f"No opening template for {dep} / {location} / {PERIOD_NAMES[period]}.")
             gender = PROFILES[dep, location, period][2]
             if "Gender" in row:
                 label = normalize_key_value(row["Gender"])
@@ -105,8 +113,9 @@ def _add_row(totals: dict, row: dict) -> None:
             raise ValueError(f"{slot}: {exc}") from exc
 
 
-def _read_plan(payload: bytes) -> dict:
+def _read_plan(payload: bytes) -> tuple[dict, list[dict]]:
     totals = defaultdict(int)
+    daily = {}
     found_sheet = False
     has_rows = False
     try:
@@ -132,7 +141,7 @@ def _read_plan(payload: bytes) -> dict:
                         continue
                     has_rows = True
                     try:
-                        _add_row(totals, dict(zip(columns, cells)))
+                        _add_row(totals, daily, dict(zip(columns, cells)))
                     except (ValueError, OverflowError) as exc:
                         raise ValueError(f"{sheet.title}, row {number}: {exc}") from exc
     except (BadZipFile, KeyError, OSError, InvalidFileException, ParseError, etree.XMLSyntaxError) as exc:
@@ -141,7 +150,8 @@ def _read_plan(payload: bytes) -> dict:
         raise ValueError("Expected plan columns: " + ", ".join(HEADERS) + ".")
     if not has_rows:
         raise ValueError("The plan workbook contains no rows.")
-    return totals
+    return totals, [plan_entry(key, values.get(PLAN_VALUES[0]), values.get(PLAN_VALUES[1]), "Shift openning")
+                    for key, values in daily.items()]
 
 
 # Task name, title, gender and base price for each supported shift.
@@ -172,7 +182,7 @@ def _shift_rows(totals: dict, addresses: dict, deposit: int) -> dict[str, list]:
         result[period].append((
             task, title, gender, f"{JalaliDate(day):%Y/%m/%d} {start:%H:%M:%S}",
             f"{JalaliDate(end_day):%Y/%m/%d} {end:%H:%M:%S}", location, addresses[location],
-            capacity, price, deposit, "توضیحات اختیاری", "|".join(groups),
+            capacity, price, deposit, None, "|".join(groups),
         ))
     return result
 
@@ -191,6 +201,8 @@ def _import_workbook(template: ZipFile, rows: list) -> bytes:
             cell = etree.SubElement(row, XML + "c", r=f"{column}{number}")
             if column in styles:
                 cell.set("s", styles[column])
+            if value is None:
+                continue
             if column == "G":
                 cell.set("t", "str")
                 etree.SubElement(cell, XML + "f").text = (
@@ -228,20 +240,37 @@ def _import_workbook(template: ZipFile, rows: list) -> bytes:
     return buffer.getvalue()
 
 
-def build_opening_files(payload: bytes, deposit_amount: object) -> tuple[bytes, dict[str, list]]:
+@dataclass
+class OpeningFiles:
+    rows: dict[str, list]
+    workbooks: dict[str, bytes]
+    plans: list[dict]
+
+    def archive(self) -> bytes:
+        buffer = BytesIO()
+        with ZipFile(buffer, "w", ZIP_DEFLATED) as files:
+            for period, workbook in self.workbooks.items():
+                files.writestr(f"shift-opening-{PERIOD_NAMES[period]}.xlsx", workbook)
+        return buffer.getvalue()
+
+
+def prepare_opening(payload: bytes, deposit_amount: object) -> OpeningFiles:
     amount = normalize_key_value(deposit_amount)
     if not re.fullmatch(r"[0-9]+", amount):
         raise ValueError("Enter the prepayment in whole tomans, zero or greater.")
     deposit = int(amount)
-    totals = _read_plan(payload)
+    totals, plans = _read_plan(payload)
     with closing(load_workbook(TEMPLATE, read_only=True, data_only=True)) as book:
         addresses = {row[1]: row[2] for row in book["مقادیر مجاز"].values if row[2]}
-    buffer = BytesIO()
     rows_by_period = _shift_rows(totals, addresses, deposit)
-    with ZipFile(TEMPLATE) as template, ZipFile(buffer, "w", ZIP_DEFLATED) as files:
-        for period, rows in rows_by_period.items():
-            files.writestr(f"shift-opening-{period}.xlsx", _import_workbook(template, rows))
-    return buffer.getvalue(), rows_by_period
+    with ZipFile(TEMPLATE) as template:
+        workbooks = {period: _import_workbook(template, rows) for period, rows in rows_by_period.items()}
+    return OpeningFiles(rows_by_period, workbooks, plans)
+
+
+def build_opening_files(payload: bytes, deposit_amount: object) -> tuple[bytes, dict[str, list]]:
+    opening = prepare_opening(payload, deposit_amount)
+    return opening.archive(), opening.rows
 
 
 def opening_files(payload: bytes, deposit_amount: object) -> bytes:

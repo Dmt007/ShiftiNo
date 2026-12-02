@@ -290,6 +290,13 @@ CREATE TABLE IF NOT EXISTS opening_shifts (
 );
 CREATE INDEX IF NOT EXISTS idx_opening_shifts_batch ON opening_shifts(batch_id,period);
 
+CREATE TABLE IF NOT EXISTS opening_workbooks (
+  batch_id INTEGER NOT NULL REFERENCES opening_batches(id),
+  period TEXT NOT NULL,
+  workbook BLOB NOT NULL,
+  PRIMARY KEY(batch_id, period)
+);
+
 CREATE TABLE IF NOT EXISTS sync_locks (
   lock_key TEXT PRIMARY KEY,
   source_key TEXT NOT NULL,

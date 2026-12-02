@@ -332,6 +332,11 @@ class Database:
         self.upsert_plans((row,))
 
     def upsert_plans(self, rows: Iterable[dict[str, Any]]) -> None:
+        with self.transaction() as conn:
+            self.write_plans(conn, rows)
+
+    @staticmethod
+    def write_plans(conn: sqlite3.Connection, rows: Iterable[dict[str, Any]]) -> None:
         stamp = now()
         def values(row: dict[str, Any]) -> tuple[Any, ...]:
             attendance = row.get("attendance_plan_value", row.get("plan_value"))
@@ -344,17 +349,16 @@ class Database:
                 row.get("source", "user"), stamp, stamp,
             )
 
-        with self.transaction() as conn:
-            conn.executemany(
-                """INSERT INTO plans(work_date,department,location_code,shift_code,plan_value,capacity_plan_value,attendance_plan_value,source,created_at,updated_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,?)
-                   ON CONFLICT(work_date,department,location_code,shift_code) DO UPDATE SET
-                     plan_value=COALESCE(excluded.attendance_plan_value,plans.plan_value),
-                     capacity_plan_value=COALESCE(excluded.capacity_plan_value,plans.capacity_plan_value),
-                     attendance_plan_value=COALESCE(excluded.attendance_plan_value,plans.attendance_plan_value),
-                     source=excluded.source,updated_at=excluded.updated_at""",
-                (values(row) for row in rows),
-            )
+        conn.executemany(
+            """INSERT INTO plans(work_date,department,location_code,shift_code,plan_value,capacity_plan_value,attendance_plan_value,source,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(work_date,department,location_code,shift_code) DO UPDATE SET
+                 plan_value=COALESCE(excluded.attendance_plan_value,plans.plan_value),
+                 capacity_plan_value=COALESCE(excluded.capacity_plan_value,plans.capacity_plan_value),
+                 attendance_plan_value=COALESCE(excluded.attendance_plan_value,plans.attendance_plan_value),
+                 source=excluded.source,updated_at=excluded.updated_at""",
+            (values(row) for row in rows),
+        )
 
     def acquire_lock(self, lock_key: str, source_key: str, owner: str) -> bool:
         with self.transaction() as conn:

@@ -6,7 +6,8 @@ from urllib.parse import urlencode
 
 
 NAVIGATION = (
-    ("Workspace", (("/", "Overview"), ("/sync", "Update data"), ("/plans", "Daily plans"), ("/bulk-sms", "Bulk SMS"))),
+    ("Workspace", (("/", "Overview"), ("/sync", "Update data"), ("/plans", "Daily plans"),
+                   ("/shift-opening", "Shift openning"), ("/bulk-sms", "Bulk SMS"))),
     ("Reports", (("/hr-analytics", "HR analytics"), ("/shift-performance", "Shift performance"), ("/performance", "People performance"), ("/attendance-audit", "Attendance audit"), ("/attendance-warnings", "Attendance warnings"))),
     ("Records", (("/shifts", "Shifts"), ("/reservations", "Reservations"), ("/attendance", "Attendance"), ("/users", "Users"), ("/groups", "Groups"))),
     ("System", (("/sync-runs", "Sync runs"), ("/issues", "Data quality"), ("/snapshots", "Raw snapshots"), ("/history", "Entity history"), ("/audit", "Audit log"))),
@@ -146,7 +147,7 @@ def _cell(key: str, value: object, rates: tuple[str, ...]) -> str:
             f'<span>{rate:.1f}%</span></span>'
         )
     if key in {"shift_name", "shift_code"} and value in PERIODS:
-        label = {"AM": "Day", "PM": "Night"}.get(value, value)
+        label = {"AM": "Morning", "PM": "Night"}.get(value, value)
         return f'<span class="tag {PERIODS[value]}">{label}</span>'
     if key in {"status", "reservation_status", "attendance_status", "severity"} and value in STATUS:
         label, tone = STATUS[value]

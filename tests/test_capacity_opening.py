@@ -46,16 +46,16 @@ class CapacityOpeningTests(TestCase):
             headers=self.real_headers,
         )
         with ZipFile(io.BytesIO(opening_files(sample, 50000))) as files:
-            for period in ("AM", "PM"):
+            for period in ("Morning", "Night"):
                 with closing(load_workbook(io.BytesIO(files.read(f"shift-opening-{period}.xlsx")),
                                            read_only=True, data_only=True)) as book:
                     rows = list(book.active.values)[1:]
                     self.assertTrue(all(r[3].startswith("1405/09/15 ") for r in rows))
                     self.assertTrue(all(r[2] == ("ویژه آقایان" if r[0] == "HUB" else "همه") for r in rows))
                     values = [(r[0], r[11], r[7]) for r in rows]
-                    expected = [("Fulfillment Center (FC)", "FCLowPerformer", 40 if period == "AM" else 37),
-                                ("Fulfillment Center (FC)", "FCHighPerformer", 36 if period == "AM" else 34)]
-                    if period == "AM":
+                    expected = [("Fulfillment Center (FC)", "FCLowPerformer", 40 if period == "Morning" else 37),
+                                ("Fulfillment Center (FC)", "FCHighPerformer", 36 if period == "Morning" else 34)]
+                    if period == "Morning":
                         expected.append(("HUB", "FCHighPerformer", 9))
                     else:
                         self.assertTrue(all(r[4] == "1405/09/16 07:00:00" for r in rows))
@@ -67,7 +67,7 @@ class CapacityOpeningTests(TestCase):
 
         sample = plan_bytes(row("All"), row("Female"), row("Male"), headers=self.real_headers)
         with ZipFile(io.BytesIO(opening_files(sample, 0))) as files:
-            with closing(load_workbook(io.BytesIO(files.read("shift-opening-AM.xlsx")), read_only=True)) as book:
+            with closing(load_workbook(io.BytesIO(files.read("shift-opening-Morning.xlsx")), read_only=True)) as book:
                 rows = list(book.active.values)[1:]
                 self.assertEqual({r[2] for r in rows}, {"همه", "ویژه آقایان", "ویژه بانوان"})
                 self.assertEqual(len({(r[1], r[3]) for r in rows}), 3)
@@ -84,7 +84,7 @@ class CapacityOpeningTests(TestCase):
             ("DispatchNewJoiner|NewJoiner", "Z", "1405/09/30", "Dispatch", 0, 3, None, None, 11, 1, "19:00", "07:00"),
         )
         with ZipFile(io.BytesIO(opening_files(body, "۷۵۰۰۰"))) as files, ZipFile(TEMPLATE) as template:
-            self.assertEqual(files.namelist(), ["shift-opening-AM.xlsx", "shift-opening-PM.xlsx"])
+            self.assertEqual(files.namelist(), ["shift-opening-Morning.xlsx", "shift-opening-Night.xlsx"])
             for name in files.namelist():
                 workbook = files.read(name)
                 with ZipFile(io.BytesIO(workbook)) as archive:
@@ -92,9 +92,10 @@ class CapacityOpeningTests(TestCase):
                     self.assertEqual(archive.read("xl/worksheets/sheet2.xml"), template.read("xl/worksheets/sheet2.xml"))
                 with closing(load_workbook(io.BytesIO(workbook), read_only=True, data_only=True)) as book:
                     header, *rows = book.active.values
+                    self.assertTrue(all(row[10] is None for row in rows))
                     self.assertEqual(header[7:10], ("ظرفیت کل", "قیمت پایه", "مبلغ پیش‌پرداخت"))
                     self.assertTrue(all(row[9] == 75000 and row[6] for row in rows))
-                    if "AM" in name:
+                    if "Morning" in name:
                         self.assertEqual([r[7] for r in rows], [7, 6, 3])
                         self.assertEqual(rows[1][11], "FCNewJoiner")
                         self.assertEqual(rows[1][3:5], ("1405/09/01 07:45:00", "1405/09/01 18:00:00"))
@@ -111,12 +112,12 @@ class CapacityOpeningTests(TestCase):
     def test_large_plan_extends_template_validations_and_empty_period_is_header_only(self):
         rows = [(f"Group{i}", "M", "1405/09/01", "FC", 1, 0, "07:00", "19:00") for i in range(101)]
         with ZipFile(io.BytesIO(opening_files(plan_bytes(*rows), 0))) as files:
-            with ZipFile(io.BytesIO(files.read("shift-opening-AM.xlsx"))) as am:
+            with ZipFile(io.BytesIO(files.read("shift-opening-Morning.xlsx"))) as am:
                 sheet = etree.fromstring(am.read("xl/worksheets/sheet1.xml"))
                 self.assertEqual(sheet.xpath('//*[local-name()="sqref"]/text()'), ["A2:A102", "F2:F102", "L2:L102"])
                 self.assertEqual(sheet.xpath('//*[local-name()="dimension"]/@ref'), ["A1:L102"])
                 self.assertIn("VLOOKUP(F102,", sheet.xpath('//*[@r="G102"]/*[local-name()="f"]/text()')[0])
-            with closing(load_workbook(io.BytesIO(files.read("shift-opening-PM.xlsx")), read_only=True)) as pm:
+            with closing(load_workbook(io.BytesIO(files.read("shift-opening-Night.xlsx")), read_only=True)) as pm:
                 self.assertEqual(len(list(pm.active.values)), 1)
 
     def test_http_upload_and_errors(self):
@@ -131,14 +132,34 @@ class CapacityOpeningTests(TestCase):
                 row = ("NewJoiner", "M", "2026-11-22", "FC", 9, 8, "07:00", "19:00")
                 try:
                     with urlopen(base + "/plans") as page:
-                        self.assertIn(b'name="deposit"', page.read())
-                    with urlopen(Request(url + "?deposit=0", data=plan_bytes(row))) as result:
+                        self.assertNotIn(b'name="deposit"', page.read())
+                    with urlopen(base + "/shift-opening") as page:
+                        deposit, = etree.HTML(page.read()).xpath('//input[@name="deposit"]')
+                        self.assertEqual(deposit.get("value"), "100000")
+                    night = (*row[:4], 0, 0, None, None, 2, 1, "19:00", "07:00")
+                    second = ("Experienced", *row[1:])
+                    with patch("shiftino_platform.shift_activation.now", return_value="2026-12-01T22:00:00+00:00"), urlopen(
+                            Request(url, data=plan_bytes(row, second, night))) as result:
                         self.assertEqual(result.headers.get_content_type(), "application/zip")
                         batch = result.headers["X-Opening-Batch"]
                         with ZipFile(io.BytesIO(result.read())) as archive:
                             self.assertEqual(len(archive.namelist()), 2)
+                            original = archive.read("shift-opening-Morning.xlsx")
+                            for name in archive.namelist():
+                                with closing(load_workbook(io.BytesIO(archive.read(name)), read_only=True)) as book:
+                                    self.assertTrue(all(r[9] == 100_000 for r in list(book.active.values)[1:]))
+                    plans = db.rows("SELECT capacity_plan_value,attendance_plan_value FROM plans ORDER BY shift_code")
+                    self.assertEqual([(r["capacity_plan_value"], r["attendance_plan_value"]) for r in plans],
+                                     [(18, 16), (2, 1)])
+                    with urlopen(url + "/batches") as response:
+                        morning, night = json.load(response)["batches"]
+                        self.assertEqual(morning["name"], f"1405/09/11 · Morning · #{batch}")
+                        self.assertIn("Night", night["name"])
+                        self.assertEqual(morning["status"], "Not activated")
+                    with urlopen(url + "/workbook?batch=" + batch + "&period=AM") as response:
+                        self.assertEqual(response.read(), original)
                     with urlopen(url + "/status?batch=" + batch + "&period=AM") as response:
-                        target, = json.load(response)["rows"]
+                        target = json.load(response)["rows"][0]
                         self.assertEqual(target["template_start"], "1405/09/01 07:00:00")
                         self.assertEqual(target["status"], "pending")
                     with patch("shiftino_platform.admin.CdpClient") as source:
@@ -146,8 +167,27 @@ class CapacityOpeningTests(TestCase):
                         with urlopen(Request(url + "/activate", data=f"batch={batch}&period=AM".encode())) as response:
                             self.assertEqual(json.load(response)["rows"][0]["status"], "not_found")
                         source.return_value.activate_shift.assert_not_called()
+                    with urlopen(Request(url + "/delete", data=f"batch={batch}&period=AM".encode())) as response:
+                        self.assertTrue(json.load(response)["deleted"])
+                    with self.assertRaises(HTTPError) as deleted_batch:
+                        urlopen(Request(url + "/activate", data=f"batch={batch}&period=AM".encode()))
+                    with deleted_batch.exception as response:
+                        self.assertEqual(response.code, 400)
+                        self.assertIn("no saved shifts", json.load(response)["error"])
+                    with urlopen(url + "/batches") as response:
+                        remaining, = json.load(response)["batches"]
+                        self.assertEqual(remaining["name"], night["name"])
+                    with self.assertRaises(HTTPError) as deleted_file:
+                        urlopen(url + "/workbook?batch=" + batch + "&period=AM")
+                    self.assertEqual(deleted_file.exception.code, 404)
+                    deleted_file.exception.close()
+                    self.assertEqual(db.scalar("SELECT COUNT(*) FROM plans"), 2)
+                    with urlopen(Request(url + "?deposit=0", data=plan_bytes(row))) as response:
+                        with ZipFile(io.BytesIO(response.read())) as archive, closing(load_workbook(
+                                io.BytesIO(archive.read("shift-opening-Morning.xlsx")), read_only=True)) as book:
+                            self.assertEqual(book.active["J2"].value, 0)
                     for query, body, message in [
-                        ("", plan_bytes(row), "prepayment"),
+                        ("?deposit=", plan_bytes(row), "prepayment"),
                         ("?deposit=2.5", plan_bytes(row), "prepayment"),
                         ("?deposit=1", b"bad", ".xlsx"),
                         ("?deposit=1", plan_bytes((*row[:4], -1, *row[5:])), "row 2"),

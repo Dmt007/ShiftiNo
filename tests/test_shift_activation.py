@@ -36,6 +36,7 @@ class ActivationTests(TestCase):
             shift_activation.activate(self.db, self.batch, "all", client)
         client.activate_shift.assert_called_once_with(self.night)
         self.assertEqual(shift_activation.targets(self.db, self.batch, "PM")[0]["status"], "unconfirmed")
+        self.assertEqual(shift_activation.batches(self.db)[1]["status"], "Activation unconfirmed")
         client.activate_shift.side_effect = None
         client.activate_shift.return_value = "already_active"
         shift_activation.activate(self.db, self.batch, "all", client)
@@ -52,6 +53,17 @@ class ActivationTests(TestCase):
             shift_activation.activate(self.db, self.batch, "AM", client)
             self.assertEqual(shift_activation.targets(self.db, self.batch, "AM")[0]["status"], expected)
         client.activate_shift.assert_not_called()
+
+    def test_batch_status_uses_confirmed_shifts_and_includes_legacy_batches(self):
+        batch = shift_activation.save_batch(self.db, {"AM": [
+            ("FC", name, "", "1405/09/14 07:00:00", "1405/09/14 19:00:00") for name in ("One", "Two")]})
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE opening_shifts SET status='already_active' WHERE batch_id=? AND title='One'", (batch,))
+        summary = shift_activation.batches(self.db)[0]
+        self.assertEqual((summary["active"], summary["status"], summary["downloadable"]), (1, "Partially active", 0))
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE opening_shifts SET status='activated' WHERE batch_id=? AND title='Two'", (batch,))
+        self.assertEqual(shift_activation.batches(self.db)[0]["status"], "Active")
 
     @skipUnless(shutil.which("node"), "Node.js is needed to exercise browser JavaScript offline")
     def test_live_detail_check_single_post_and_readback(self):

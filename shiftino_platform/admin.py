@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from zoneinfo import ZoneInfo
 
 from . import bulk_sms
-from .capacity_opening import build_opening_files
+from .capacity_opening import DEFAULT_PREPAYMENT_TOMANS, PERIOD_NAMES, prepare_opening
 from . import shift_activation
 from .db import Database
 from .date_picker import DATE_PICKER
@@ -25,7 +25,7 @@ from .hr_views import render_hr_report
 from .keys import mobile_for_sms
 from .locations import report_location
 from .panel_ui import DATA_UPDATE_SLOT, LOGO_URL, PAGE_SIZE, data_update_badge, layout, link, page_number, paging, table as render_table, with_query
-from .panel_views import PLAN_COLUMNS, overview, plans, report, user_group_filter
+from .panel_views import PLAN_COLUMNS, overview, plans, report, shift_opening, user_group_filter
 from .plans import PLAN_DIMENSIONS, PLAN_VALUES, plan_entry, plan_key, plan_targets
 from .panel_sync import ATTENDANCE_WORKBOOK, LIVE_SOURCES, MAX_WORKBOOK_SIZE, SOURCES, PanelSync, UpdateInProgress, default_range, recover_interrupted_runs, validate_range
 from .report_dimensions import ATTENDANCE_JOIN_SQL, ATTENDANCE_OUTCOME_SQL, ATTENDANCE_RAW_SQL, BOOKING_KIND_SQL, REPORT_BOOKING_SQL, SHIFT_LOCATION_SQL, SHIFT_PERIOD_SQL, TEHRAN
@@ -634,26 +634,31 @@ class Handler(BaseHTTPRequestHandler):
                 raw = self.rfile.read(length)
                 if len(raw) != length:
                     raise ValueError("The plan upload is incomplete.")
-                deposit = parse_qs(parsed.query).get("deposit", [""])[0]
-                payload, generated = build_opening_files(raw, deposit)
-                batch = shift_activation.save_batch(self.db, generated)
+                deposit = parse_qs(parsed.query, keep_blank_values=True).get("deposit", [DEFAULT_PREPAYMENT_TOMANS])[0]
+                opening = prepare_opening(raw, deposit)
+                payload = opening.archive()
+                batch = shift_activation.save_batch(self.db, opening.rows, workbooks=opening.workbooks, plans=opening.plans)
             except (OSError, ValueError) as exc:
                 return self.send_json({"error": str(exc)}, 400)
             self.send_response(200)
             self.send_header("Content-Type", "application/zip")
             self.send_header("Content-Disposition", 'attachment; filename="shift-opening.zip"')
             self.send_header("X-Opening-Batch", str(batch))
-            self.send_header("X-Opening-Count", str(sum(map(len, generated.values()))))
+            self.send_header("X-Opening-Count", str(sum(map(len, opening.rows.values()))))
+            self.send_header("X-Plan-Count", str(len(opening.plans)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
             return
-        if parsed.path == "/api/shift-opening/activate":
+        if parsed.path in {"/api/shift-opening/activate", "/api/shift-opening/delete"}:
             try:
                 form = parse_qs(self.read_request_text())
                 batch = sqlite_id(form.get("batch", [""])[0], "Choose a template batch.")
                 period = form.get("period", ["all"])[0]
+                if parsed.path.endswith("/delete"):
+                    shift_activation.delete_batch(self.db, batch, period)
+                    return self.send_json({"deleted": True})
                 shift_activation.activate(self.db, batch, period, CdpClient())
             except ValueError as exc:
                 return self.send_json({"error": str(exc)}, 400)
@@ -772,6 +777,29 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         query = parse_qs(parsed.query)
         requested_page = query.get("page", ["1"])[0]
+        if path == "/shift-opening":
+            return self.send_body(shift_opening())
+        if path == "/api/shift-opening/batches":
+            return self.send_json({"batches": shift_activation.batches(self.db)})
+        if path == "/api/shift-opening/workbook":
+            try:
+                batch = sqlite_id(query.get("batch", [""])[0], "Choose a saved batch.")
+                period = query.get("period", [""])[0]
+                if period not in PERIOD_NAMES:
+                    raise ValueError("Choose a Morning or Night batch.")
+            except ValueError as exc:
+                return self.send_json({"error": str(exc)}, 400)
+            workbook = self.db.scalar("SELECT workbook FROM opening_workbooks WHERE batch_id=? AND period=?", (batch, period))
+            if workbook is None:
+                return self.send_json({"error": "No saved workbook for this batch."}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", WORKBOOK_CONTENT_TYPE)
+            self.send_header("Content-Disposition", f'attachment; filename="shift-opening-{batch}-{PERIOD_NAMES[period]}.xlsx"')
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(workbook)))
+            self.end_headers()
+            self.wfile.write(workbook)
+            return
         if path == "/api/shift-opening/status":
             try:
                 batch = sqlite_id(query.get("batch", [""])[0], "Choose a template batch.")
@@ -872,7 +900,7 @@ class Handler(BaseHTTPRequestHandler):
             ))
         if path == "/plans":
             entries = self.db.rows("SELECT * FROM plans ORDER BY work_date DESC,department,location_code,shift_code")
-            return self.send_body(plans(entries, requested_page, shift_activation.batches(self.db)))
+            return self.send_body(plans(entries, requested_page))
         if path == "/sync":
             defaults = default_range()
             try:

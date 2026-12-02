@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from html import escape
 
+from .capacity_opening import DEFAULT_PREPAYMENT_TOMANS
 from .panel_ui import PAGE_SIZE, filters, layout, link, page_number, paging, stats, table, with_query
 
 PLAN_COLUMNS = {
@@ -106,40 +107,41 @@ def report(
     return layout(path, title, description, content, actions=actions)
 
 
-def plans(rows: list[dict], requested_page: str, batches=()) -> str:
-    opening = """<div class="plan-workflow">
+def shift_opening() -> str:
+    opening = f"""<div class="plan-workflow">
 <section class="plan-stage" aria-labelledby="opening-heading">
-<h2 id="opening-heading">Open shift capacity</h2><p class="stage-note">Build morning and night shift files from your Excel plan.</p>
+<h2 id="opening-heading">Generate shifts</h2><p class="stage-note">Save daily targets and generate Morning and Night workbooks from your plan.</p>
 <form id="opening-form" action="/api/shift-opening" method="post" class="stage-form">
 <label class="file-drop"><input type="file" name="plan" accept=".xlsx" required aria-label="Capacity plan (.xlsx)">
 <span class="sheet-symbol" aria-hidden="true"></span><span class="file-copy"><strong id="plan-file-name">Choose a workbook</strong>
 <span id="plan-file-detail">or drop your .xlsx file here</span></span></label>
 <label class="stage-field">Prepayment for all shifts<span class="amount-field"><input type="number" name="deposit"
-min="0" step="1" required aria-label="Prepayment for all shifts in tomans"><span>tomans</span></span></label>
-<div class="stage-actions"><button class="primary">Download AM and PM files</button>
+value="{DEFAULT_PREPAYMENT_TOMANS}" min="0" step="1" required aria-label="Prepayment for all shifts in tomans"><span>tomans</span></span></label>
+<div class="stage-actions"><button class="primary">Generate and download</button>
 <details class="format-help"><summary>Plan format</summary><p>Use Date, Department, Performance, Gender and Location,
 plus attendance, capacity, start and end for S1 and S2. Performance is the Shiftino group name.
 Use All, Male or Female for Gender and a dash in all four cells for an unused shift.</p></details></div></form>
 <p id="opening-status" role="status" class="stage-status"></p></section>"""
-    options = "".join(f'<option value="{b["id"]}">#{b["id"]} · {escape(b["first_day"])} – '
-                      f'{escape(b["last_day"])} · {b["count"]} shifts</option>' for b in batches)
-    placeholder = '' if options else '<option value="">No templates generated yet</option>'
-    opening += f"""<section class="plan-stage activation-stage" aria-labelledby="activation-heading">
-<h2 id="activation-heading">Activate uploaded shifts</h2>
-<p class="stage-note">Upload the files in <a href="https://shiftino.snappshop.ir/admin/shifts" target="_blank" rel="noopener">Shiftino</a>, then choose the shifts to activate.</p>
+    opening += """<section class="plan-stage activation-stage" aria-labelledby="activation-heading">
+<h2 id="activation-heading">Saved batches</h2>
+<p class="stage-note">Upload the batch workbook in <a href="https://shiftino.snappshop.ir/admin/shifts" target="_blank" rel="noopener">Shiftino</a> before activation.</p>
 <form id="activate-shifts" class="stage-form" method="post" action="/api/shift-opening/activate">
-<label class="stage-field">Generated templates<select name="batch" required>{placeholder}{options}</select></label>
-<label class="stage-field">Uploaded file<select name="period"><option value="all">AM and PM</option>
-<option value="AM">AM only</option><option value="PM">PM only</option></select></label>
-<div class="stage-actions"><button {"disabled" if not options else ""}>Activate matching shifts</button></div></form>
+<label class="stage-field">Batch<select name="batch" required disabled><option>Loading batches…</option></select></label>
+<div class="batch-progress" id="batch-progress" hidden><span class="tag"></span><span></span></div>
+<div class="stage-actions"><button id="activate-batch" disabled>Activate matching shifts</button>
+<a id="download-batch" hidden>Download workbook</a><button type="button" id="delete-batch" disabled>Delete batch</button></div></form>
 <p class="stage-status" id="activation-status" role="status"></p>
 <details id="shift-result-panel" hidden><summary>Shift results</summary><ul id="activation-results"></ul></details></section></div>"""
+    return layout("/shift-opening", "Shift openning", "", opening, style=PLAN_STYLE, script=OPENING_SCRIPT)
+
+
+def plans(rows: list[dict], requested_page: str) -> str:
     form = """<details class="plan-entry"><summary>Set daily plans manually</summary>
 <form class="plan-form" method="post" action="/plans">
 <label>Date<input name="work_date" type="date" required></label>
 <label>Department<input name="department" required></label>
 <label>Location<input name="location_code" required></label>
-<label>Shift period<select name="shift_code"><option value="AM">Day</option><option value="PM">Night</option></select></label>
+<label>Shift period<select name="shift_code"><option value="AM">Morning</option><option value="PM">Night</option></select></label>
 <label>Capacity plan<input name="capacity_plan_value" type="number" min="0" step="1"></label>
 <label>Attendance plan<input name="attendance_plan_value" type="number" min="0" step="1"></label>
 <button class="primary">Save plan</button></form></details>"""
@@ -151,8 +153,8 @@ Use All, Male or Female for Gender and a dash in all four cells for an unused sh
         footer=paging("/plans", {}, page, len(rows), "plans"),
         empty="No daily plans have been saved yet.",
     )
-    return layout("/plans", "Daily plans", "Prepare shift capacity, activate uploaded shifts and review daily targets.",
-                  opening + form + '<div class="plan-history">' + saved + '</div>', style=PLAN_STYLE, script=OPENING_SCRIPT)
+    return layout("/plans", "Daily plans", "Review daily capacity and attendance targets.",
+                  form + '<div class="plan-history">' + saved + '</div>', style=PLAN_STYLE)
 
 
 PLAN_STYLE = """
@@ -185,6 +187,11 @@ PLAN_STYLE = """
 .file-copy>span{color:var(--muted);font-size:12px}
 .stage-actions{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap}
 .stage-actions button{min-height:44px;padding-inline:16px}
+.batch-progress{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.batch-progress[hidden]{display:none}
+#download-batch{font-size:13px;color:var(--accent-text)}
+#delete-batch{margin-inline-start:auto}
+#delete-batch:not(:disabled){color:var(--bad)}
 .stage-actions button:disabled{color:var(--muted);background:var(--field);border-color:var(--field-border)}
 .plan-stage summary,.plan-entry summary{cursor:pointer;font-size:13px;font-weight:650}
 .format-help summary,#shift-result-panel summary{padding:10px 0}
@@ -232,7 +239,14 @@ dropArea.addEventListener('drop', event => {
 const activationForm = document.querySelector('#activate-shifts');
 const activationStatus = document.querySelector('#activation-status');
 const activationResults = document.querySelector('#activation-results');
-const activationButton = activationForm.querySelector('button');
+const activationButton = document.querySelector('#activate-batch');
+const deleteButton = document.querySelector('#delete-batch');
+const batchDownload = document.querySelector('#download-batch');
+const batchSelect = activationForm.elements.batch;
+const progress = document.querySelector('#batch-progress');
+const openingForm = document.querySelector('#opening-form');
+const generateButton = openingForm.querySelector('button');
+let savedBatches = [], busy = false;
 const stateLabels = {pending:'Pending', activated:'Activated', already_active:'Already active',
     ambiguous:'Multiple matches', not_found:'Not found', canceled:'Canceled',
     details_changed:'Shift details differ', unconfirmed:'Unconfirmed', not_activated:'Still inactive'};
@@ -260,6 +274,34 @@ function showShiftResults(rows) {
     document.querySelector('#shift-result-panel').hidden = !rows.length;
     activationStatus.textContent = Array.from(counts, ([key, value]) => key + ': ' + value).join(' · ') || 'No shifts in this file.';
 }
+function selectedBatch() {
+    return savedBatches[batchSelect.selectedIndex];
+}
+function paramsFor(batch) {
+    return new URLSearchParams({batch:batch.id, period:batch.period});
+}
+function updateControls() {
+    const batch = selectedBatch();
+    batchSelect.disabled = busy || !batch;
+    activationButton.disabled = busy || !batch || batch.active === batch.count;
+    deleteButton.disabled = busy || !batch;
+    generateButton.disabled = busy;
+    batchDownload.hidden = !batch?.downloadable;
+    if (batch?.downloadable) batchDownload.href = '/api/shift-opening/workbook?' + paramsFor(batch);
+    progress.hidden = !batch;
+    if (batch) {
+        const [badge, count] = progress.children;
+        badge.className = 'tag ' + (batch.active === batch.count ? 'good' : batch.active || batch.unconfirmed ? 'warn' : 'neutral');
+        badge.textContent = batch.status;
+        count.textContent = batch.active + ' of ' + batch.count + ' shifts confirmed active';
+    }
+}
+async function fetchJSON(url, options) {
+    const response = await fetch(url, options);
+    const data = await response.json();
+    if (!response.ok) throw Error(data.error || 'Request failed.');
+    return data;
+}
 let selectionVersion = 0;
 async function loadShiftResults() {
     const version = ++selectionVersion;
@@ -267,16 +309,13 @@ async function loadShiftResults() {
     document.querySelector('#shift-result-panel').hidden = true;
     delete activationStatus.dataset.state;
     activationStatus.textContent = '';
-    activationButton.disabled = true;
-    if (!activationForm.elements.batch.value) return;
+    updateControls();
+    const batch = selectedBatch();
+    if (!batch) return;
     try {
-        const params = new URLSearchParams(new FormData(activationForm));
-        const response = await fetch('/api/shift-opening/status?' + params);
-        const data = await response.json();
+        const data = await fetchJSON('/api/shift-opening/status?' + paramsFor(batch));
         if (version !== selectionVersion) return;
-        if (!response.ok) throw Error(data.error);
         showShiftResults(data.rows);
-        activationButton.disabled = !data.rows.length;
     } catch (error) {
         if (version === selectionVersion) {
             activationStatus.dataset.state = 'error';
@@ -284,42 +323,63 @@ async function loadShiftResults() {
         }
     }
 }
+async function refreshBatches(preferred, generation) {
+    const data = await fetchJSON('/api/shift-opening/batches');
+    savedBatches = data.batches;
+    batchSelect.replaceChildren(...savedBatches.map(batch => new Option(
+        batch.name + ' · ' + batch.status, batch.id + '-' + batch.period)));
+    if (!savedBatches.length) batchSelect.add(new Option('No saved batches', ''));
+    const generated = savedBatches.find(batch => String(batch.id) === generation);
+    const selection = generated ? generated.id + '-' + generated.period : preferred;
+    if ([...batchSelect.options].some(option => option.value === selection)) batchSelect.value = selection;
+    await loadShiftResults();
+}
 activationForm.addEventListener('change', loadShiftResults);
-loadShiftResults();
-activationForm.addEventListener('submit', async event => {
-    event.preventDefault();
-    const params = new URLSearchParams(new FormData(activationForm));
-    for (const element of activationForm.elements) element.disabled = true;
-    const downloadButton = document.querySelector('#opening-form button');
-    downloadButton.disabled = true;
-    activationStatus.textContent = 'Checking Shiftino and activating matching shifts…';
+function showError(status, error) {
+    status.dataset.state = 'error';
+    status.textContent = error.message;
+}
+refreshBatches().catch(error => showError(activationStatus, error));
+async function changeBatch(deleting) {
+    const batch = selectedBatch();
+    if (busy || !batch) return;
+    if (deleting && !confirm('Delete ' + batch.name + ' from saved batches? Daily plans and shifts in Shiftino are kept.')) return;
+    busy = true;
+    ++selectionVersion;
+    updateControls();
+    activationStatus.textContent = deleting ? 'Deleting batch…' : 'Checking Shiftino and activating matching shifts…';
     delete activationStatus.dataset.state;
-    let failure = '';
+    let failure;
     try {
-        const response = await fetch(activationForm.action, {method:'POST', body:params});
-        const data = await response.json();
-        if (!response.ok) throw Error(data.error);
-        showShiftResults(data.rows);
+        const url = deleting ? '/api/shift-opening/delete' : activationForm.action;
+        await fetchJSON(url, {method:'POST', body:paramsFor(batch)});
     } catch (error) {
-        failure = error.message;
-    } finally {
-        for (const element of activationForm.elements) element.disabled = false;
-        downloadButton.disabled = false;
-        if (failure) {
-            await loadShiftResults();
-            activationStatus.dataset.state = 'error';
-            activationStatus.textContent = failure + ' ' + activationStatus.textContent;
-        }
+        failure = error;
     }
-});
-document.querySelector('#opening-form').addEventListener('submit', async event => {
+    try {
+        await refreshBatches(batchSelect.value);
+    } catch (error) {
+        failure ??= error;
+    } finally {
+        busy = false;
+        updateControls();
+        if (failure) showError(activationStatus, failure);
+    }
+}
+deleteButton.addEventListener('click', () => changeBatch(true));
+activationForm.addEventListener('submit', event => {
     event.preventDefault();
+    changeBatch(false);
+});
+openingForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy) return;
+    busy = true;
+    updateControls();
     const form = event.currentTarget, file = form.elements.plan.files[0];
-    const status = document.querySelector('#opening-status'), button = form.querySelector('button');
+    const status = document.querySelector('#opening-status');
     status.textContent = 'Preparing both shift files…';
     delete status.dataset.state;
-    button.disabled = true;
-    activationButton.disabled = true;
     try {
         const urlWithDeposit = new URL(form.action);
         urlWithDeposit.searchParams.set('deposit', form.elements.deposit.value);
@@ -332,23 +392,17 @@ document.querySelector('#opening-form').addEventListener('submit', async event =
         link.download = 'shift-opening.zip';
         link.click();
         const batch = response.headers.get('X-Opening-Batch');
-        const count = Number(response.headers.get('X-Opening-Count'));
-        if (count) {
-            activationForm.elements.batch.querySelector('option[value=""]')?.remove();
-            const option = new Option('#' + batch + ' · ' + file.name + ' · ' + count + ' shifts', batch, true, true);
-            activationForm.elements.batch.prepend(option);
-            activationForm.elements.batch.value = batch;
-            activationForm.elements.period.value = 'all';
-        }
         setTimeout(() => URL.revokeObjectURL(url), 60000);
         status.dataset.state = 'success';
-        status.textContent = 'Downloaded a ZIP with one morning and one night workbook for the full plan.';
+        status.textContent = response.headers.get('X-Plan-Count') + ' daily plans saved · ' +
+            response.headers.get('X-Opening-Count') + ' shifts generated. ZIP downloaded.';
+        await refreshBatches(batchSelect.value, batch);
     } catch (error) {
         status.dataset.state = 'error';
         status.textContent = error.message;
     } finally {
-        button.disabled = false;
-        await loadShiftResults();
+        busy = false;
+        updateControls();
     }
 });
 """
