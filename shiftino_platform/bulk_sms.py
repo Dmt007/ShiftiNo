@@ -13,6 +13,7 @@ from .keys import mobile_for_sms
 from .panel_ui import layout, table
 from .report_dimensions import TEHRAN
 from .sources import SourceError
+from .user_directory import account_status
 from .warnings import warning_sms_values
 from .warning_views import TABS_STYLE, warning_tabs
 from .xlsx_export import write_sheet
@@ -61,14 +62,16 @@ def notice_rows(db: Database, *, pending_only: bool = False) -> list[dict]:
     return [warning_sms_values(row) for row in rows]
 
 
-def update_notice_gender(db: Database, notice_id: int, gender: str) -> None:
+def update_notice_gender(db: Database, notice_id: int, gender: str) -> dict:
     if gender not in GENDERS:
         raise ValueError("Choose Male, Female, or Unknown.")
     with db.transaction(immediate=True) as conn:
-        changed = conn.execute("""UPDATE deactivation_notices SET sms_gender=?
-            WHERE id=? AND closed=0 AND sent_at IS NULL""", (gender, notice_id))
-        if not changed.rowcount:
+        row = conn.execute("""UPDATE deactivation_notices SET sms_gender=?
+            WHERE id=? AND closed=0 AND sent_at IS NULL RETURNING name,sms_gender AS gender""",
+            (gender, notice_id)).fetchone()
+        if row is None:
             raise ValueError("This notice is no longer pending.")
+        return warning_sms_values(dict(row))
 
 
 def record_notices(db: Database, ids: list[int]) -> None:
@@ -138,7 +141,7 @@ def campaign_parameters(fields: dict) -> dict:
     return params
 
 
-def active_recipients(directory: bytes) -> tuple[list[str], int, int]:
+def directory_recipients(directory: bytes, *, active_only: bool = True) -> tuple[list[str], int, int]:
     try:
         workbook = load_workbook(BytesIO(directory), read_only=True, data_only=True)
     except (BadZipFile, InvalidFileException, OSError, KeyError) as exc:
@@ -154,11 +157,12 @@ def active_recipients(directory: bytes) -> tuple[list[str], int, int]:
         for row in rows:
             if not any(row):
                 continue
-            active = str(row[active_col]).strip().lower()
-            if active in {"خیر", "غیرفعال", "no", "false", "0"}:
+            try:
+                active = account_status(row[active_col])
+            except ValueError as exc:
+                raise SourceError(str(exc)) from exc
+            if active_only and not active:
                 continue
-            if active not in {"بله", "فعال", "yes", "true", "1"}:
-                raise SourceError("Shiftino returned an unrecognized account status.")
             mobile = mobile_for_sms(str(row[mobile_col] or ""))
             if not mobile:
                 invalid += 1
@@ -169,6 +173,10 @@ def active_recipients(directory: bytes) -> tuple[list[str], int, int]:
         return sorted(mobiles), invalid, duplicates
     finally:
         workbook.close()
+
+
+def active_recipients(directory: bytes) -> tuple[list[str], int, int]:
+    return directory_recipients(directory)
 
 
 def campaign_workbook(mobiles: list[str], parameters: dict) -> Workbook:
@@ -208,7 +216,9 @@ def bulk_sms_page(templates: dict[str, str], fields: dict | None = None, error: 
     <fieldset class="sms-wide sms-reservation"{reservation_attrs}><legend>Reservation window</legend>
     <div>{field("reservation_day", "Reservation day", "text")}
     {field("reservation_start_hour", "Start time (24h)", "text")}{field("reservation_end_hour", "End time (24h)", "text")}</div></fieldset>
-    <p class="sms-wide sms-feedback sms-audience">{'Recipients: pending deactivation notices.' if is_notice else 'Recipients: active users in the live Shiftino directory.'}</p>
+    <label class="sms-wide sms-active-only"{' hidden' if is_notice else ''}><input type="checkbox" name="active_only" value="1"{' checked' if fields.get('active_only', '1') == '1' else ''}>Active users only</label>
+    <input type="hidden" name="active_only" value="0">
+    <p class="sms-wide sms-feedback sms-audience"{'' if is_notice else ' hidden'}>Recipients: pending deactivation notices.</p>
     <div class="sms-wide"><button class="button primary">Download Excel</button></div>
     <p class="sms-wide sms-feedback" role="status">{escape(error)}</p></form></section>
     <section class="panel"><header class="section-heading"><h2>SMS preview</h2><span class="sms-campaign">{CAMPAIGNS[campaign]}</span></header>
@@ -218,13 +228,13 @@ def bulk_sms_page(templates: dict[str, str], fields: dict | None = None, error: 
     <input type="hidden" name="campaign" value="{campaign}">
     <label>Message template<textarea name="message" rows="7" dir="rtl" lang="fa" required>{escape(templates[campaign])}</textarea></label>
     <div class="sms-parameters">Parameters: <span class="bonus-tokens"{' hidden' if is_notice else ''}>{' · '.join('<code>{' + key + '}</code>' for key in PARAMETERS)}</span>
-    <code class="name-token" data-example="{escape(example_name)}"{'' if is_notice else ' hidden'}>{{Name}}</code>
+    <code class="name-token" data-notice="{notices[0]['id'] if notices else ''}" data-example="{escape(example_name)}"{'' if is_notice else ' hidden'}>{{Name}}</code>
     <span class="reservation-tokens"{' hidden' if reservation_attrs else ''}> · {' · '.join('<code>{' + key + '}</code>' for key in RESERVATION_PARAMETERS)}</span></div>
     <button class="button" type="submit">Save template</button>
     <span class="sms-feedback" role="status"></span></form></details></section></div>"""
     pending = sum(row["status"] == "Pending" for row in notices)
     def gender_cell(row: dict) -> str:
-        gender = row.get("gender") or "unknown"
+        gender = row["gender"] if row.get("gender") in GENDERS else "unknown"
         if row["status"] == "Sent":
             return GENDERS.get(gender, "Unknown")
         options = "".join(f'<option value="{key}"{" selected" if key == gender else ""}>{value}</option>'
@@ -232,13 +242,15 @@ def bulk_sms_page(templates: dict[str, str], fields: dict | None = None, error: 
         return (f'<form class="notice-gender" method="post" action="{NOTICE_GENDER_PATH}">'
                 f'<input type="hidden" name="notice" value="{row["id"]}">'
                 f'<select name="gender" aria-label="Gender for {escape(row["name"])}">{options}</select>'
-                '<button>Save</button></form>')
+                '<button type="submit" disabled>Save</button><span class="sms-feedback" role="status"></span>'
+                '<noscript><input type="submit" value="Save"></noscript></form>')
     controls = (f'<form id="record-notices" method="post" action="{NOTICE_SENT_PATH}">'
                 '<button class="button">Mark selected as sent</button></form>') if pending else ""
     pool = table(f"Deactivation SMS pool · {pending} pending", notices,
                  {"name": "Person / SMS name", "gender": "Gender", "mobile": "Mobile", "status": "SMS status", "sent_at": "Recorded sent (Tehran)"},
                  actions=controls, selection="notice_id" if pending else "", selection_form="record-notices",
-                 empty="Accounts marked inactive in monitoring will appear here.", render_cells={"gender": gender_cell})
+                 empty="Accounts marked inactive in monitoring will appear here.", render_cells={
+                     "gender": gender_cell, "name": lambda row: f'<bdi class="notice-name">{escape(row["name"])}</bdi>'})
     content += f'<div class="sms-pool"{"" if is_notice else " hidden"}>{pool}</div>'
     return layout(PATH, "Bulk SMS", "", content, style=TABS_STYLE + STYLE, script=SCRIPT)
 
@@ -247,6 +259,8 @@ STYLE = """
 .sms-layout{display:grid;grid-template-columns:minmax(320px,.9fr) minmax(0,1.1fr);gap:16px;align-items:start}
 .sms-layout .panel{margin:0}.filters.sms-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding:18px}
 .sms-form label{min-width:0}.filters.sms-form input{width:100%}.sms-wide{grid-column:1/-1}
+.filters.sms-form .sms-active-only{display:flex;align-items:center;gap:8px}.filters.sms-form input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--accent)}
+.filters.sms-form .sms-active-only[hidden]{display:none}
 .sms-preview{margin:0;padding:20px;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:2}
 .sms-feedback{margin:0;font-size:13px;color:var(--sidebar-ink)}.sms-feedback:empty{display:none}
 .sms-campaign,.sms-parameters{font-size:12px;color:var(--muted)}
@@ -289,7 +303,8 @@ function selectTemplate() {
     document.querySelector('.deactivation-tabs').hidden = !notice;
     document.querySelector('.name-token').hidden = !notice;
     document.querySelector('.bonus-tokens').hidden = notice;
-    form.querySelector('.sms-audience').textContent = notice ? 'Recipients: pending deactivation notices.' : 'Recipients: active users in the live Shiftino directory.';
+    form.querySelector('.sms-active-only').hidden = notice;
+    form.querySelector('.sms-audience').hidden = !notice;
     form.querySelector('.sms-wide button').textContent = notice ? 'Download pending notices' : 'Download Excel';
     const reservation = form.querySelector('.sms-reservation');
     reservation.hidden = reservation.disabled = option.value !== 'black-friday-bonus';
@@ -327,6 +342,47 @@ editor.addEventListener('submit', async event => {
 });
 form.addEventListener('input', previewMessage);
 selectTemplate();
+for (const genderForm of document.querySelectorAll('.notice-gender')) {
+    const select = genderForm.elements.gender;
+    const button = genderForm.querySelector('button');
+    const status = genderForm.querySelector('[role=status]');
+    let savedGender = select.querySelector('option[selected]').value;
+    const syncButton = () => { button.disabled = select.disabled || select.value === savedGender; };
+    syncButton();
+    select.addEventListener('change', () => {
+        status.textContent = '';
+        syncButton();
+    });
+    genderForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (button.disabled) return;
+        const body = new URLSearchParams(new FormData(genderForm));
+        select.disabled = true;
+        syncButton();
+        status.textContent = 'Saving…';
+        try {
+            const response = await fetch(genderForm.action, {method: 'POST', body, headers: {Accept: 'application/json'}});
+            const result = await response.json();
+            if (!response.ok) throw Error(result.error || 'Could not save gender.');
+            savedGender = result.gender;
+            const row = genderForm.closest('tr');
+            row.querySelector('.notice-name').textContent = result.name;
+            row.querySelector('[name=notice_id]').setAttribute('aria-label', result.name);
+            select.setAttribute('aria-label', 'Gender for ' + result.name);
+            const token = document.querySelector('.name-token');
+            if (token.dataset.notice === body.get('notice')) {
+                token.dataset.example = result.name;
+                previewMessage();
+            }
+            status.textContent = 'Saved';
+        } catch (error) {
+            status.textContent = error.message;
+        } finally {
+            select.disabled = false;
+            syncButton();
+        }
+    });
+}
 const noticeSelection = document.querySelector('.sms-pool input[data-select-all]');
 if (noticeSelection) {
     const notices = [...document.querySelectorAll('.sms-pool input[name=notice_id]')];
@@ -350,7 +406,7 @@ form.addEventListener('submit', async event => {
     const body = new URLSearchParams(new FormData(form));
     button.disabled = true;
     feedback.textContent = campaignSelect.value === 'deactivation-notice' ? 'Preparing pending notices…' :
-        'Reading active users from Shiftino. Sign in to the Shiftino Chrome window if prompted.';
+        'Reading users from Shiftino. Sign in to the Shiftino Chrome window if prompted.';
     try {
         const response = await fetch(form.action, {method: 'POST', body, headers: {Accept: 'application/json'}});
         if (!response.ok) {

@@ -1,9 +1,12 @@
 from io import BytesIO
 from unittest import TestCase
+from unittest.mock import Mock, patch
+from urllib.parse import urlencode
 
 from openpyxl import Workbook, load_workbook
 
 from shiftino_platform import bulk_sms
+from shiftino_platform.admin import Handler
 from shiftino_platform.db import Database
 from shiftino_platform.sources import SourceError
 
@@ -27,6 +30,8 @@ class BulkSmsTests(TestCase):
                                  ("yes", 9120000003), ("بله", None)])
         numbers, invalid, duplicates = bulk_sms.active_recipients(source)
         self.assertEqual((numbers, invalid, duplicates), (["09120000001", "09120000003"], 1, 1))
+        all_numbers, invalid, duplicates = bulk_sms.directory_recipients(source, active_only=False)
+        self.assertEqual((all_numbers, invalid, duplicates), (["09120000001", "09120000002", "09120000003"], 1, 1))
         for campaign in ("black-friday-bonus", "black-friday-reminder"):
             parameters = bulk_sms.campaign_parameters({**self.fields, "campaign": campaign})
             wb = bulk_sms.campaign_workbook(numbers, parameters)
@@ -48,6 +53,32 @@ class BulkSmsTests(TestCase):
                 bulk_sms.campaign_parameters({**self.fields, field: value})
         with self.assertRaises(SourceError):
             bulk_sms.active_recipients(self.directory([("unknown", "09120000001")]))
+
+    def test_export_handler_respects_checkbox_and_keeps_notice_audience(self):
+        source = self.directory([("بله", "09120000001"), ("خیر", "09120000002")])
+        handler = Mock()
+        handler.db = Database(":memory:")
+        self.addCleanup(handler.db.close)
+        handler.db.init()
+        with patch("shiftino_platform.admin.CdpClient") as factory:
+            client = factory.return_value
+            client.active_user_export.return_value = client.user_export.return_value = source
+            for selection, expected in ((["1", "0"], 1), (["0"], 2), ([], 1)):
+                handler.read_request_text.return_value = urlencode({**self.fields, "active_only": selection}, doseq=True)
+                Handler.export_bulk_sms(handler)
+                workbook, _, audit = handler.send_workbook.call_args.args
+                self.assertEqual(len(list(workbook.active.values)) - 1, expected)
+                self.assertEqual(audit["active_only"], expected == 1)
+            self.assertEqual(client.active_user_export.call_count, 2)
+            self.assertEqual(client.user_export.call_count, 1)
+            with handler.db.transaction() as conn:
+                conn.execute("INSERT INTO deactivation_notices(mobile,name) VALUES ('09120000002','B')")
+            factory.reset_mock()
+            handler.read_request_text.return_value = urlencode({"campaign": bulk_sms.NOTICE, "active_only": "1"})
+            Handler.export_bulk_sms(handler)
+            workbook = handler.send_workbook.call_args.args[0]
+            self.assertEqual(list(workbook.active.values)[1][0], "09120000002")
+            factory.assert_not_called()
 
     def test_templates_are_independent_and_use_campaign_fields(self):
         db = Database(":memory:")
@@ -91,7 +122,8 @@ class BulkSmsTests(TestCase):
         rows = bulk_sms.notice_rows(db)
         self.assertEqual({r["name"] for r in rows}, {"خانم بهار", "آقای علی", "ناشناس"})
         unknown = next(r for r in rows if r["gender"] == "unknown")
-        bulk_sms.update_notice_gender(db, unknown["id"], "female")
+        saved = bulk_sms.update_notice_gender(db, unknown["id"], "female")
+        self.assertEqual(saved, {"gender": "female", "name": "خانم ناشناس"})
         rows = bulk_sms.notice_rows(db, pending_only=True)
         self.assertIn("خانم ناشناس", [r["name"] for r in rows])
         self.assertIn(("09120000003", "خانم ناشناس"), list(bulk_sms.notice_workbook(rows).active.values))

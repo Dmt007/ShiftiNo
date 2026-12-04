@@ -419,10 +419,15 @@ class Handler(BaseHTTPRequestHandler):
                     {"campaign": bulk_sms.NOTICE, "rows": len(pending)},
                     summary=f"Exported {len(pending)} pending notices. Mark recipients as sent after sending.")
             parameters = bulk_sms.campaign_parameters(fields)
-            directory = CdpClient().active_user_export(MAX_WORKBOOK_SIZE)
-            mobiles, invalid, duplicates = bulk_sms.active_recipients(directory)
+            audience = fields.get("active_only", "1")
+            if audience not in ("0", "1"):
+                raise ValueError("Choose a valid recipient filter.")
+            active_only = audience == "1"
+            client = CdpClient()
+            directory = client.active_user_export(MAX_WORKBOOK_SIZE) if active_only else client.user_export(MAX_WORKBOOK_SIZE)
+            mobiles, invalid, duplicates = bulk_sms.directory_recipients(directory, active_only=active_only)
             if not mobiles:
-                raise ValueError(f"No active recipients have a valid mobile number. Invalid or missing numbers: {invalid}.")
+                raise ValueError(f"No matching recipients have a valid mobile number. Invalid or missing numbers: {invalid}.")
         except (ValueError, OSError, SourceError) as exc:
             status = 502 if isinstance(exc, SourceError) else 400
             if "application/json" in self.headers.get("Accept", ""):
@@ -430,7 +435,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_body(bulk_sms.bulk_sms_page(bulk_sms.campaign_templates(self.db), fields, str(exc),
                                   notices=bulk_sms.notice_rows(self.db)), status)
         campaign = fields["campaign"]
-        details = {"campaign": campaign, "rows": len(mobiles), "invalid": invalid, "duplicates": duplicates,
+        details = {"campaign": campaign, "active_only": active_only, "rows": len(mobiles), "invalid": invalid, "duplicates": duplicates,
                    **{key: str(value) for key, value in parameters.items()}}
         summary = (f"Exported {len(mobiles):,} unique mobile numbers. "
                    f"Skipped {invalid} invalid or missing numbers and {duplicates} duplicates.")
@@ -702,10 +707,14 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 form = parse_qs(self.read_request_text())
                 notice_id = sqlite_id(form.get("notice", [""])[0], "Choose a pending notice.")
-                bulk_sms.update_notice_gender(self.db, notice_id, form.get("gender", [""])[0])
+                saved = bulk_sms.update_notice_gender(self.db, notice_id, form.get("gender", [""])[0])
             except (OSError, ValueError) as exc:
+                if "application/json" in self.headers.get("Accept", ""):
+                    return self.send_json({"error": str(exc)}, 400)
                 return self.send_body(bulk_sms.bulk_sms_page(bulk_sms.campaign_templates(self.db),
                     {"campaign": bulk_sms.NOTICE}, str(exc), notices=bulk_sms.notice_rows(self.db)), 400)
+            if "application/json" in self.headers.get("Accept", ""):
+                return self.send_json(saved)
             self.send_response(303)
             self.send_header("Location", with_query(bulk_sms.PATH, {"campaign": bulk_sms.NOTICE}))
             self.end_headers()
@@ -867,6 +876,8 @@ class Handler(BaseHTTPRequestHandler):
                     sources.append(ATTENDANCE_WORKBOOK)
             if fields.get("groups") in (True, "true", "1"):
                 sources.append("user_groups")
+            if fields.get("directory") in (True, "true", "1"):
+                sources.append("user_directory")
             return self.start_update(date_from, date_to, tuple(sources), workbook)
         except (OSError, ValueError) as exc:
             return self.send_json({"error": str(exc)}, 400)

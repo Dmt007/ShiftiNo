@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from .db import Database
-from .jobs import sync_attendance, sync_reservations, sync_shifts, sync_user_groups
+from .jobs import sync_attendance, sync_reservations, sync_shifts, sync_user_directory, sync_user_groups
 from .report_dimensions import TEHRAN
 
 
@@ -14,6 +14,7 @@ DEFAULT_INTERVALS = {
     "user_groups": 30 * 60,
     "shift_reservations": 10 * 60,
     "attendance": 5 * 60,
+    "user_directory": 24 * 60 * 60,
 }
 
 
@@ -36,6 +37,7 @@ def run_once(db: Database, client: Any, params: dict[str, Any] | None = None) ->
         ("user_groups", sync_user_groups),
         ("shift_reservations", sync_reservations),
         ("attendance", sync_attendance),
+        ("user_directory", sync_user_directory),
     ):
         source_params = {**default_params(source), **params}
         result.append(function(db, client, source_params))
@@ -66,6 +68,7 @@ def run_scheduler(
                 "user_groups": sync_user_groups,
                 "shift_reservations": sync_reservations,
                 "attendance": sync_attendance,
+                "user_directory": sync_user_directory,
             }[source]
             function(db, client, source_params)
             last_run[source] = time.monotonic()

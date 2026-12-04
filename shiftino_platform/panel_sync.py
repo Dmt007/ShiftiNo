@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from tools.import_shift_export import import_shift_export
 
 from .db import Database, now
-from .jobs import sync_attendance, sync_reservations, sync_shifts, sync_user_groups
+from .jobs import sync_attendance, sync_reservations, sync_shifts, sync_user_directory, sync_user_groups
 from .sources import BROWSER_SESSION_ERRORS, CdpClient, SourceError
 
 
@@ -23,9 +23,10 @@ SOURCES = {
     "shifts": sync_shifts,
     "shift_reservations": sync_reservations,
     "user_groups": sync_user_groups,
+    "user_directory": sync_user_directory,
     "attendance": sync_attendance,
 }
-LIVE_SOURCES = ("shifts", "shift_reservations", ATTENDANCE_WORKBOOK, "user_groups")
+LIVE_SOURCES = ("shifts", "shift_reservations", ATTENDANCE_WORKBOOK, "user_groups", "user_directory")
 MAX_WORKBOOK_SIZE = 32 * 1024 * 1024
 RUN_COLUMNS = "id,source_key,requested_from,requested_to,status,started_at,finished_at,rows_written,error_code,error_message"
 

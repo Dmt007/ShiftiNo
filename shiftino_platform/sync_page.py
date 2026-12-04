@@ -14,6 +14,7 @@ def sync_page(date_from: str, date_to: str) -> str:
 <fieldset><legend>Live from Shiftino</legend>
   <label class="check"><input name="live" type="checkbox" checked>Shift capacity, reservations and attendance</label>
   <label class="check"><input name="groups" type="checkbox">Users and group memberships</label>
+  <label class="check"><input name="directory" type="checkbox">User directory (all accounts)</label>
   <div class="connection"><p id="connection-status" role="status">Checking Chrome…</p>
   <div><button type="button" id="open-shiftino">Open Shiftino</button>
   <button type="button" id="check-connection">Check connection</button></div></div>
@@ -71,7 +72,7 @@ const connection = document.querySelector('#connection-status');
 const check = document.querySelector('#check-connection');
 const openShiftino = document.querySelector('#open-shiftino');
 const names = {shifts: 'Shift capacity', shift_reservations: 'Reservations', user_groups: 'Users and groups',
-    attendance_workbook: 'Attendance workbook', attendance: 'Attendance'};
+    attendance_workbook: 'Attendance workbook', attendance: 'Attendance', user_directory: 'User directory'};
 const labels = {running: 'Running', succeeded: 'Updated', partial: 'Updated with issues', failed: 'Failed'};
 let statusTimer;
 let pollVersion = 0;
@@ -168,13 +169,14 @@ form.addEventListener('submit', async event => {
     const file = document.querySelector('#workbook').files[0];
     const params = new URLSearchParams({
         date_from: fields.get('date_from'), date_to: fields.get('date_to'),
-        live: fields.has('live') ? '1' : '0', groups: fields.has('groups') ? '1' : '0'
+        live: fields.has('live') ? '1' : '0', groups: fields.has('groups') ? '1' : '0',
+        directory: fields.has('directory') ? '1' : '0'
     });
     if (params.get('date_from') > params.get('date_to')) {
         setError('The end date must be on or after the start date.');
         return;
     }
-    if (!file && !fields.has('live') && !fields.has('groups')) {
+    if (!file && !fields.has('live') && !fields.has('groups') && !fields.has('directory')) {
         setError('Select a live source or choose an Excel file.');
         return;
     }

@@ -15,6 +15,7 @@ from typing import Any, Callable
 import websocket
 
 from .chrome import chrome_executable, launch_chrome, profile_directory
+from .user_directory import read_directory
 
 
 _CHROME_START_LOCK = threading.Lock()
@@ -505,6 +506,9 @@ class CdpClient:
     def active_user_export(self, max_bytes: int) -> bytes:
         return self._download_workbook("/admin/users/export?is_active=true", max_bytes)
 
+    def user_export(self, max_bytes: int) -> bytes:
+        return self._download_workbook("/admin/users/export", max_bytes)
+
     def _download_workbook(self, path: str, max_bytes: int) -> bytes:
         expression = f"""(async () => {{
             const base = {json.dumps(self.origin)};
@@ -552,6 +556,10 @@ class CdpClient:
 
     def pages(self, source_key: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         params = dict(params or {})
+        if source_key == "user_directory":
+            rows = read_directory(self.user_export(32 * 1024 * 1024))
+            return [{"page": 1, "request_url": self.origin + "/admin/users/export",
+                     "data": rows, "raw_payload": rows, "source_complete": True}]
         if source_key in {"shifts", "attendance"}:
             expression = self._paged_expression(source_key, params)
         elif source_key == "user_groups":

@@ -11,6 +11,7 @@ from .keys import shift_core_key, shift_key
 from .locations import known_location
 from .report_dimensions import counts_as_booked
 from .sources import SourceError, flatten_pages
+from .user_directory import import_directory
 
 
 PENDING_PAYMENT_STATUSES = {"pending_payment", "در انتظار پرداخت"}
@@ -310,7 +311,12 @@ def sync_user_groups(db: Database, client: Any, params: dict[str, Any] | None = 
                 if not dry_run:
                     stamp = now()
                     db.conn.execute("""INSERT INTO users(source_user_id,name,mobile,employee_code,gender,is_active,first_seen_at,last_seen_at,sync_run_id,source_payload) VALUES(?,?,?,?,?,?,?,?,?,?)
-                      ON CONFLICT(source_user_id) DO UPDATE SET name=excluded.name,mobile=excluded.mobile,employee_code=excluded.employee_code,gender=excluded.gender,is_active=excluded.is_active,last_seen_at=excluded.last_seen_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload""", (uid, first(merged, "name"), first(merged, "mobile", "phone"), first(merged, "employee_code"), first(merged, "gender", "gender_label"), truth(first(merged, "is_active", "active")), stamp, stamp, run_id, dumps(merged)))
+                      ON CONFLICT(source_user_id) DO UPDATE SET name=COALESCE(excluded.name,users.name),
+                        mobile=COALESCE(excluded.mobile,users.mobile),employee_code=COALESCE(excluded.employee_code,users.employee_code),
+                        gender=COALESCE(excluded.gender,users.gender),is_active=COALESCE(excluded.is_active,users.is_active),
+                        last_seen_at=excluded.last_seen_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload""",
+                        (uid, first(merged, "name"), first(merged, "mobile", "phone"), first(merged, "employee_code"),
+                         first(merged, "gender", "gender_label"), truth(first(merged, "is_active", "active")), stamp, stamp, run_id, dumps(merged)))
                     db.conn.execute("""INSERT INTO user_group_memberships(source_group_id,source_user_id,assigned_at,is_current,observed_at,sync_run_id) VALUES(?,?,?,?,?,?)
                       ON CONFLICT(source_group_id,source_user_id) DO UPDATE SET is_current=1,removed_at=NULL,observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id""", (gid, uid, first(merged, "assigned_at", "added_at"), 1, stamp, run_id))
                 written += 1
@@ -499,6 +505,11 @@ def sync_reservations(db: Database, client: Any, params: dict[str, Any] | None =
     return run_job(db, "shift_reservations", client, params, batch_id, process)
 
 
+def sync_user_directory(db: Database, client: Any, params: dict[str, Any] | None = None, batch_id: str | None = None) -> dict:
+    return run_job(db, "user_directory", client, {"dry_run": (params or {}).get("dry_run", False)},
+                   batch_id, import_directory)
+
+
 def sync_all(db: Database, client: Any, params: dict[str, Any] | None = None, batch_id: str | None = None) -> list[dict[str, Any]]:
     batch = batch_id or str(uuid.uuid4())
     params = dict(params or {})
@@ -507,4 +518,5 @@ def sync_all(db: Database, client: Any, params: dict[str, Any] | None = None, ba
         sync_user_groups(db, client, params, batch),
         sync_reservations(db, client, params, batch),
         sync_attendance(db, client, params, batch),
+        sync_user_directory(db, client, params, batch),
     ]

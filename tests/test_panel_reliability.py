@@ -50,9 +50,10 @@ class PanelReliabilityTests(TestCase):
             patch.object(scheduler, "sync_user_groups", side_effect=lambda *_: run.append("groups")),
             patch.object(scheduler, "sync_reservations", side_effect=lambda *_: run.append("reservations")),
             patch.object(scheduler, "sync_attendance", side_effect=lambda *_: run.append("attendance")),
+            patch.object(scheduler, "sync_user_directory", side_effect=lambda *_: run.append("directory")),
         ):
             scheduler.run_scheduler(self.db, None, max_cycles=1)
-        self.assertEqual(run, ["shifts", "groups", "reservations", "attendance"])
+        self.assertEqual(run, ["shifts", "groups", "reservations", "attendance", "directory"])
         sleep.assert_not_called()
 
     def test_dry_run_with_plan_file_does_not_save_targets(self):

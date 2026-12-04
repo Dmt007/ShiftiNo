@@ -11,7 +11,7 @@ from typing import Any
 
 from .admin import serve
 from .db import DEFAULT_DB, Database
-from .jobs import sync_all, sync_attendance, sync_reservations, sync_shifts, sync_user_groups
+from .jobs import sync_all, sync_attendance, sync_reservations, sync_shifts, sync_user_directory, sync_user_groups
 from .plans import load_plan_file
 from .scheduler import run_once, run_scheduler
 from .sources import CdpClient, FixtureClient, RetryPolicy
@@ -24,7 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("init-db")
 
     sync = sub.add_parser("sync")
-    sync.add_argument("source", choices=["shifts", "attendance", "shift_reservations", "user_groups", "all"])
+    sync.add_argument("source", choices=["shifts", "attendance", "shift_reservations", "user_groups", "user_directory", "all"])
     sync.add_argument("--fixture-dir", type=Path)
     sync.add_argument("--date-from")
     sync.add_argument("--date-to")
@@ -123,7 +123,8 @@ def main() -> None:
             if args.source == "all":
                 result = sync_all(db, client, params, args.batch_id)
             else:
-                function = {"shifts": sync_shifts, "attendance": sync_attendance, "shift_reservations": sync_reservations, "user_groups": sync_user_groups}[args.source]
+                function = {"shifts": sync_shifts, "attendance": sync_attendance, "shift_reservations": sync_reservations,
+                            "user_groups": sync_user_groups, "user_directory": sync_user_directory}[args.source]
                 result = function(db, client, params, args.batch_id)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return
