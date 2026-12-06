@@ -1,8 +1,13 @@
 from datetime import datetime, timedelta
+from http.server import ThreadingHTTPServer
+from threading import Thread
 from unittest import TestCase
 from unittest.mock import patch
+from urllib.parse import urlencode
+from urllib.request import urlopen
 
 from shiftino_platform import first_booking as fb
+from shiftino_platform.admin import Handler
 from shiftino_platform.db import Database
 from shiftino_platform.first_booking_views import page
 from shiftino_platform.sms_recipients import SMS_TEST_CONTACT
@@ -60,6 +65,45 @@ class FirstBookingTests(TestCase):
         batch_id = fb.prepare(self.db, self.fields, self.sent)
         self.assertEqual(fb.prepare(self.db, self.fields, self.sent), batch_id)
         return fb.batch_info(self.db, batch_id)
+
+    def test_delete_selected_batch_preserves_sent_monitoring_and_allows_rebuild(self):
+        other = dict(self.person, id="other", name="Other", employee_code="EMP2", mobile="09120000002")
+        self.directory([self.person, other])
+        first = fb.prepare(self.db, self.fields, self.sent)
+        settings = {**self.fields, "deadline_weeks": "2"}
+        selected = fb.prepare(self.db, settings, self.sent)
+        person_id = self.db.scalar("SELECT id FROM first_booking_recipients WHERE batch_id=? AND mobile=?",
+                                   (selected, self.phone))
+        fb.record(self.db, selected, [str(person_id)], self.sent.isoformat(), self.sent)
+        handler = type("LocalHandler", (Handler,), {"db": self.db})
+        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, patch.object(fb, "local_now", return_value=self.sent):
+            worker = Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            url = f"http://127.0.0.1:{server.server_port}{fb.PATH}"
+            try:
+                body = urlencode({"action": "delete", "batch": selected}).encode()
+                with urlopen(url, data=body, timeout=5) as response:
+                    html = response.read().decode()
+                self.assertIn("Warning list deleted.", html)
+                self.assertIn(f"List #{first} ·", html)
+                self.assertNotIn(f"#{selected} ·", html)
+                body = urlencode({"action": "confirm_receipt", "batch": selected, "person": person_id,
+                                  "received_at": self.sent.isoformat()}).encode()
+                with urlopen(url, data=body, timeout=5) as response:
+                    self.assertIn("Awaiting booking", response.read().decode())
+            finally:
+                server.shutdown()
+                worker.join()
+        with self.assertRaises(ValueError):
+            fb.batch_info(self.db, selected)
+        rebuilt = fb.prepare(self.db, settings, self.sent)
+        self.assertNotEqual(rebuilt, selected)
+        row, = fb.send_list(self.db, fb.batch_info(self.db, rebuilt), self.sent)
+        self.assertEqual((row["source_user_id"], row["status"]), ("other", "To send"))
+        fb.delete_batch(self.db, rebuilt, self.sent)
+        fb.delete_batch(self.db, first, self.sent)
+        self.assertNotIn("Delete list</button>", page(self.db, {}))
+        self.assertEqual(self.db.scalar("SELECT COUNT(*) FROM first_booking_recipients"), 1)
 
     def test_export_actual_send_and_late_recording(self):
         batch = self.prepare()

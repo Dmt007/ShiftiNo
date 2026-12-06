@@ -9,12 +9,14 @@ from .warnings import warning_sms_values
 def page(db, fields, *, error=""):
     as_of = fb.local_now()
     monitor = fields.get("view") == "monitor"
-    batches = db.rows("SELECT * FROM first_booking_batches ORDER BY id DESC")
+    batches = db.rows("SELECT * FROM first_booking_batches WHERE deleted_at IS NULL ORDER BY id DESC")
     batch = next((b for b in batches if str(b["id"]) == fields.get("batch")), None) if fields.get("batch") else next(iter(batches), None)
-    if fields.get("batch") and not batch:
+    if not monitor and fields.get("batch") and not batch:
         error = error or "This saved warning list was not found."
     current = ' aria-current="page"'
     notice = f'<p class="overview-notes" role="alert">{escape(error)}</p>' if error else ""
+    if fields.get("deleted") == "1" and not error:
+        notice = '<p class="overview-notes" role="status">Warning list deleted.</p>'
     content = f'''<nav class="warning-tabs" aria-label="First booking warnings">
         <a href="{fb.PATH}"{"" if monitor else current}>Send list</a>
         <a href="{fb.PATH}?view=monitor"{current if monitor else ""}>Monitoring</a>
@@ -77,7 +79,12 @@ def page(db, fields, *, error=""):
             <div class="warning-builder-actions"><button class="button primary">Build warning list</button></div></form>'''
         if batches:
             options = "".join(f'<option value="{b["id"]}"{" selected" if b == batch else ""}>#{b["id"]} · {b["created_at"]} · {b["minimum_weeks"]} weeks</option>' for b in batches)
-            content += f'<form class="filters" method="get"><label>Saved lists<select name="batch">{options}</select></label><button class="button">Open list</button></form>'
+            content += f'''<form class="filters" method="get" action="{fb.PATH}">
+                <label>Saved lists<select name="batch">{options}</select></label>
+                <button class="button">Open list</button>
+                <span class="warning-delete"><button class="button" type="submit" formmethod="post" name="action" value="delete"
+                    onclick="return confirm('Delete list #' + this.form.elements.batch.value + '? Recorded sends stay in Monitoring.')">Delete list</button></span>
+                </form>'''
         if batch:
             rows = fb.send_list(db, batch, as_of)
             sendable = [r for r in rows if r["status"] == "To send"]

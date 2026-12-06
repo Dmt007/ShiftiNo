@@ -298,6 +298,7 @@ CREATE TABLE IF NOT EXISTS warning_test_contact (
 CREATE TABLE IF NOT EXISTS first_booking_batches (
   id INTEGER PRIMARY KEY,
   created_at TEXT NOT NULL,
+  deleted_at TEXT,
   minimum_weeks INTEGER NOT NULL CHECK (minimum_weeks > 0),
   deadline_weeks INTEGER NOT NULL CHECK (deadline_weeks > 0),
   message_template TEXT NOT NULL

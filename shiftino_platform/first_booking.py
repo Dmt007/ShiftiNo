@@ -116,7 +116,7 @@ def prepare(db, fields, as_of):
         rows = [r for r in eligible(db, weeks, as_of).values() if not warning_identity_keys(r) & already_sent]
         if not rows:
             raise ValueError("No active members match this threshold with zero bookings and no prior first-booking warning.")
-        previous = conn.execute("""SELECT id FROM first_booking_batches WHERE date(created_at)=?
+        previous = conn.execute("""SELECT id FROM first_booking_batches WHERE deleted_at IS NULL AND date(created_at)=?
             AND minimum_weeks=? AND deadline_weeks=? AND message_template=? ORDER BY id DESC LIMIT 1""",
             (as_of.date().isoformat(), weeks, deadline, message)).fetchone()
         if previous:
@@ -133,10 +133,19 @@ def prepare(db, fields, as_of):
 
 
 def batch_info(db, batch_id):
-    batches = db.rows("SELECT * FROM first_booking_batches WHERE id=?", (batch_id,))
+    batches = db.rows("SELECT * FROM first_booking_batches WHERE id=? AND deleted_at IS NULL", (batch_id,))
     if not batches:
         raise ValueError("This first-booking warning list was not found.")
     return batches[0]
+
+
+def delete_batch(db, batch_id, as_of):
+    with db.transaction(immediate=True) as conn:
+        changed = conn.execute("UPDATE first_booking_batches SET deleted_at=? WHERE id=? AND deleted_at IS NULL",
+                               (str(as_of), batch_id))
+        if not changed.rowcount:
+            raise ValueError("This first-booking warning list was not found.")
+        conn.execute("DELETE FROM first_booking_recipients WHERE batch_id=? AND sent_at IS NULL", (batch_id,))
 
 
 def send_list(db, batch, as_of):

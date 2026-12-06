@@ -134,6 +134,7 @@ class Database:
 
     def _migrate_existing_schema(self) -> None:
         migrations = {
+            "first_booking_batches": {"deleted_at": "TEXT"},
             "first_booking_recipients": {"exported_at": "TEXT", "received_at": "TEXT"},
             "sync_runs": {
                 "last_successful_snapshot_id": "INTEGER",

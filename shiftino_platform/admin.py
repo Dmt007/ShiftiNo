@@ -695,10 +695,14 @@ class Handler(BaseHTTPRequestHandler):
             if post and fields.get("action") == "prepare":
                 batch_id = first_booking.prepare(self.db, fields, as_of)
                 target = with_query(first_booking.PATH, {"batch": batch_id})
+            elif post and fields.get("action") == "delete":
+                batch_id = sqlite_id(fields.get("batch", ""), "Choose a saved first-booking list.")
+                first_booking.delete_batch(self.db, batch_id, as_of)
+                target = with_query(first_booking.PATH, {"deleted": "1"})
             else:
                 batch_id = sqlite_id(fields.get("batch", ""), "Choose a saved first-booking list.")
-                batch = first_booking.batch_info(self.db, batch_id)
                 if not post:
+                    batch = first_booking.batch_info(self.db, batch_id)
                     if fields["download"] == "text":
                         self.send_response(200)
                         self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -713,6 +717,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_workbook(book, f"first-booking-{batch_id}", {"batch": batch_id, "rows": book.active.max_row - 1})
                 action = fields.get("action")
                 if action == "update_gender":
+                    batch = first_booking.batch_info(self.db, batch_id)
                     first_booking.update_gender(self.db, batch, fields.get("mobile"), fields.get("gender"), as_of)
                 elif action == "record":
                     first_booking.record(self.db, batch_id, form.get("recipient", []), fields.get("sent_at"), as_of,
