@@ -111,6 +111,17 @@ class CapacityOpeningTests(TestCase):
                         self.assertEqual(rows[1][11], "DispatchNewJoiner|NewJoiner")
                         self.assertEqual(rows[1][1], "دیسپچ مرکز زرند شب (DNJ|NJ)")
 
+    def test_aftersales_and_rts_use_the_same_import_group_and_shift_title(self):
+        rows = [(group, "M", "1405/09/01", department, 2, 1, "07:00", "17:00")
+                for group, department in (("AfterSales", "AS"), (" RTS | aftersales ", "RTS"))]
+        with ZipFile(io.BytesIO(opening_files(plan_bytes(*rows), 0))) as files, closing(load_workbook(
+                io.BytesIO(files.read("shift-opening-Morning.xlsx")), read_only=True)) as book:
+            _, row = list(book.active.values)
+            self.assertEqual(row[0], "RTS")
+            self.assertTrue(row[1].endswith(" (AS)"))
+            self.assertEqual(row[7], 4)
+            self.assertEqual(row[11], "RTS")
+
     def test_large_plan_extends_template_validations_and_empty_period_is_header_only(self):
         rows = [(f"Group{i}", "M", "1405/09/01", "FC", 1, 0, "07:00", "19:00") for i in range(101)]
         with ZipFile(io.BytesIO(opening_files(plan_bytes(*rows), 0))) as files:

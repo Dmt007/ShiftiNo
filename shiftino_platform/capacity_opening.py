@@ -30,8 +30,9 @@ XML = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 SHEET = "xl/worksheets/sheet1.xml"
 PERIOD_NAMES = {"AM": "Morning", "PM": "Night"}
 DEFAULT_PREPAYMENT_TOMANS = 100_000
+GROUP_ALIASES = {"aftersales": "RTS", "rts": "RTS"}
 GROUP_TITLE_CODES = {
-    "AfterSales": "AS",
+    "RTS": "AS",
     "DispatchHighPerformer": "DHP",
     "DispatchLowPerformer": "DLP",
     "DispatchNewJoiner": "DNJ",
@@ -117,7 +118,8 @@ def _add_row(totals: dict, daily: dict, row: dict) -> None:
             opening, closing_time = _clock(start), _clock(end)
             if opening == closing_time:
                 raise ValueError("Start and end times must be distinct.")
-            groups = tuple(sorted({g.strip() for g in str(row["Performance"] or "").split("|") if g.strip()}))
+            groups = (group.strip() for group in str(row["Performance"] or "").split("|"))
+            groups = tuple(sorted({GROUP_ALIASES.get(group.casefold(), group) for group in groups if group}))
             key = (period, day, dep, location, opening, closing_time, groups, gender)
             totals[key] += plan["capacity_plan_value"]
         except ValueError as exc:
