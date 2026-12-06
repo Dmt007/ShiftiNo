@@ -105,7 +105,8 @@ class WarningMonitoringTests(TestCase):
         pending = bulk_sms.notice_rows(self.db, pending_only=True)
         self.assertEqual(len(pending), 1)
         self.assertEqual(list(bulk_sms.notice_workbook(pending).active.values),
-                         [("mobile", "Name"), (self.mobile, "Test recipient")])
+                         [("mobile", "Name"), (self.mobile, "Test recipient"),
+                          (bulk_sms.SMS_TEST_CONTACT["mobile"], bulk_sms.SMS_TEST_CONTACT["name"])])
         self.assertEqual(monitoring_recipients(self.db, "2026-12-01")[0]["notice_status"], "Pending")
         bulk_sms.record_notices(self.db, [pending[0]["id"]])
         self.db.init()
@@ -128,6 +129,42 @@ class WarningMonitoringTests(TestCase):
         self.assertEqual([(n["name"], n["status"]) for n in notices], [("Test recipient", "Pending")])
         self.assertEqual(bulk_sms.campaign_templates(self.db)[bulk_sms.NOTICE], bulk_sms.DEACTIVATION)
         self.assertIn("{Name}", bulk_sms.DEACTIVATION)
+        self.assertIn("دلیل ثبت نشده", bulk_sms.notice_reason_cell(notices[0]))
+        recipient = self.db.scalar("SELECT rowid FROM warning_recipients")
+        self.db.audit("warning_account_mark_inactive", "local", "/attendance-warnings", {"batch": 1, "recipient": recipient})
+        self.db.init()
+        self.db.init()
+        reason, = bulk_sms.notice_rows(self.db)[0]["reasons"]
+        self.assertEqual((reason["source"], reason["absences_at_warning"], reason["absences_after_warning"], reason["action"]),
+                         ("attendance", 4, None, "mark_inactive"))
+
+    @patch("shiftino_platform.warnings.CdpClient")
+    def test_multiple_reasons_are_per_notice_and_survive_deleted_warning(self, _client):
+        identity = warning_recipients(self.db, 1)[0]["recipient_id"]
+        self.add_shift("s", "2026-11-11 08:00:00")
+        self.book("s", "original", "absent")
+        with self.db.transaction() as conn:
+            conn.execute("""INSERT INTO first_booking_batches(id,created_at,minimum_weeks,deadline_weeks,message_template)
+                VALUES(1,'2026-11-01',2,1,'SMS')""")
+            conn.execute("""INSERT INTO first_booking_recipients(id,batch_id,mobile,source_user_id,name,joined_at,
+                weeks_without_booking,sent_at,received_at,deadline_at) VALUES(1,1,?,'original','Member','2026-10-01',4,
+                '2026-11-01','2026-11-01','2026-11-08 12:00:00')""", (self.mobile,))
+        update_warning_account(self.db, 1, identity, "mark_inactive")
+        update_warning_account(self.db, 1, 1, "mark_inactive", first_booking=True)
+        update_warning_account(self.db, 1, 1, "mark_inactive", first_booking=True)
+        notice, = bulk_sms.notice_rows(self.db)
+        self.assertEqual([r["source"] for r in notice["reasons"]], ["attendance", "first_booking"])
+        self.assertEqual(notice["reasons"][0]["absences_after_warning"], 1)
+        self.assertIn("2026-11-08 12:00", bulk_sms.notice_reason_cell(notice))
+        bulk_sms.record_notices(self.db, [notice["id"]])
+        update_warning_account(self.db, 1, identity, "activate")
+        update_warning_account(self.db, 1, identity, "deactivate")
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM warning_recipients")
+            conn.execute("DELETE FROM warning_batches")
+        new, old = bulk_sms.notice_rows(self.db)
+        self.assertEqual([r["source"] for r in new["reasons"]], ["attendance"])
+        self.assertEqual(old["reasons"], notice["reasons"])
 
     @patch("shiftino_platform.warnings.CdpClient")
     def test_notice_keeps_warning_gender_and_backfills_existing_notice(self, _client):

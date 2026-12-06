@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import {FileBlob, SpreadsheetFile} from "@oai/artifact-tool";
+import {withTestRecipient} from "./sms_test_contact.mjs";
 
 const dictionaryPath = process.argv[2] || "C:/ShiftiNo/outputs/active-user-group-members.json";
 const outputPath = process.argv[3] || "C:/ShiftiNo/bulk-message-black_friday_bonus-active-groups.xlsx";
@@ -15,9 +16,11 @@ const unique = [...new Map(recipients.map(x => [x.mobile, x])).values()];
 
 const wb = await SpreadsheetFile.importXlsx(await FileBlob.load(templatePath));
 const ws = wb.worksheets.getItem("Worksheet");
-ws.getRange("A1:H10000").clear({applyTo: "contents"});
+const used = ws.getUsedRange();
+ws.getRange(`A1:H${used.rowIndex + used.rowCount}`).clear({applyTo: "contents"});
 const headers = [["mobile", "bonus_value", "period_start", "period_end", "shift_presence_count"]];
-const rows = unique.map(x => [x.mobile, bonusValue, periodStart, periodEnd, shiftPresenceCount]);
+const parameters = [bonusValue, periodStart, periodEnd, shiftPresenceCount];
+const rows = withTestRecipient(unique.map(x => [x.mobile, ...parameters]), parameters);
 ws.getRange("A1:E1").values = headers;
 ws.getRange("A1:E1").format = {font: {bold: true}, horizontalAlignment: "center", verticalAlignment: "center"};
 if (rows.length > 0) {

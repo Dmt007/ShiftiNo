@@ -57,6 +57,18 @@ class ActivationTests(TestCase):
             self.assertEqual(shift_activation.targets(self.db, self.batch, "AM")[0]["status"], expected)
         client.activate_shift.assert_not_called()
 
+    def test_canceled_candidate_does_not_hide_replacement(self):
+        canceled = dict(self.morning, id="old", canceled_at="2026-12-04")
+        for pages in ([[canceled, self.morning]], [[canceled], [self.morning]]):
+            with self.subTest(pages=len(pages)):
+                with self.db.transaction() as conn:
+                    conn.execute("UPDATE opening_shifts SET status='pending'")
+                client = Mock()
+                client.shift_page.side_effect = [{"data": rows, "last_page": len(pages)} for rows in pages]
+                client.activate_shift.return_value = "activated"
+                shift_activation.activate(self.db, self.batch, "AM", client)
+                client.activate_shift.assert_called_once_with(self.morning)
+
     def test_batch_status_uses_confirmed_shifts_and_includes_legacy_batches(self):
         batch = shift_activation.save_batch(self.db, {"AM": [
             ("FC", name, "", "1405/09/14 07:00:00", "1405/09/14 19:00:00") for name in ("One", "Two")]})

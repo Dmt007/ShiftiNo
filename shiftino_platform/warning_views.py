@@ -6,7 +6,7 @@ from .report_dimensions import TEHRAN
 from .warnings import (
     DEFAULT_ABSENCE_PERCENT, DEFAULT_MINIMUM_BOOKINGS, DEFAULT_RESERVATION_UNIT, WARNING_ADDITIONAL_ABSENCES,
     LEGACY_SMS_MESSAGE, MAX_TEMPLATE_LENGTH, SMS_MESSAGE, warning_date_range,
-    WARNING_EXPORT, WARNING_PATH, WARNING_TEMPLATE_EXPORT, render_warning_message, warning_test_row,
+    WARNING_EXPORT, WARNING_PATH, WARNING_TEMPLATE_EXPORT, render_warning_message, with_warning_test_contacts,
 )
 
 
@@ -274,7 +274,7 @@ def criteria_label(batch: dict) -> str:
             f'above {batch["absence_threshold_bp"] / 100:g}% absent')
 
 
-def warning_gender_cell(row: dict, batch_id: int) -> str:
+def warning_gender_cell(row: dict, batch_id: int, path: str = WARNING_PATH) -> str:
     if row["status"] == "Test SMS":
         return '<span class="muted">—</span>'
     current = row["gender"] if row["gender"] in GENDER_LABELS else "unknown"
@@ -285,7 +285,7 @@ def warning_gender_cell(row: dict, batch_id: int) -> str:
         for value, label in GENDER_LABELS.items()
     )
     name = escape(row["name"])
-    return f"""<form class="warning-gender" method="post" action="{WARNING_PATH}#warning-recipients">
+    return f"""<form class="warning-gender" method="post" action="{path}#warning-recipients">
 <input type="hidden" name="action" value="update_gender"><input type="hidden" name="batch" value="{batch_id}">
 <input type="hidden" name="mobile" value="{escape(row['mobile'])}">
 <select name="gender" aria-label="Gender for {name}">{options}</select>
@@ -516,9 +516,7 @@ def warning_page(fields: dict, batches: list[dict], batch: dict | None, rows: li
             batch_note += (f'<p class="overview-notes">{batch["excluded_count"]} user records were skipped '
                            'because their name or mobile number was missing, invalid, or conflicting.</p>')
         columns = {**RECIPIENT_COLUMNS, "sent_at": "Sent at (Tehran)"} if sent else RECIPIENT_COLUMNS
-        display_rows = [row for row in rows if row["status"] != "Test number"]
-        if unsent and test_contact:
-            display_rows.append(warning_test_row(test_contact, batch))
+        display_rows = with_warning_test_contacts(rows, batch, test_contact)
         listing = table("Warning recipients", display_rows, columns, rates=("absence_rate",),
                         selection="recipient" if unsent else "", selection_form="warning-dispatch",
                         render_cells={"gender": lambda row: warning_gender_cell(row, batch["id"])})
@@ -546,14 +544,15 @@ def warning_page(fields: dict, batches: list[dict], batch: dict | None, rows: li
 <button class="button">Save SMS template</button>
 {preview}</form>"""
         message_section = f'<details class="panel warning-message"{editor_open}><summary>{heading}</summary>{editor}</details>'
-        actions = link(template_url, "Download SMS text")
+        export_label = "Download SMS Excel" if unsent else "Download test SMS Excel"
+        actions = link(with_query(WARNING_EXPORT, {"batch": batch["id"]}), export_label, primary=True)
+        actions += link(template_url, "Download SMS text")
         actions += (f'<form class="warning-delete" method="post" action="{WARNING_PATH}" '
                     f'onsubmit="return confirm(\'Delete this warning list and its recipients?\');">'
                     '<input type="hidden" name="action" value="delete">'
                     f'<input type="hidden" name="batch" value="{batch["id"]}">'
                     '<button class="button" type="submit">Delete list</button></form>')
         if unsent:
-            actions = link(with_query(WARNING_EXPORT, {"batch": batch["id"]}), "Download SMS Excel", primary=True) + actions
             sent_value = field("sent_at")
             listing = f"""<form id="warning-dispatch" class="warning-form" method="post" action="{WARNING_PATH}">
 <input type="hidden" name="action" value="record"><input type="hidden" name="batch" value="{batch['id']}">

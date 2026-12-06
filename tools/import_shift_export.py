@@ -164,7 +164,7 @@ def import_shift_export(
     stamp = now()
     exported_at = workbook_exported_at(workbook_path)
     stats = {"rows": 0, "matched_shifts": 0, "unmatched_shifts": 0, "ambiguous_shifts": 0,
-             "reservations": 0, "attendance": 0, "present": 0, "absent": 0, "pending": 0}
+             "canceled_shift_rows": 0, "reservations": 0, "attendance": 0, "present": 0, "absent": 0, "pending": 0}
     invalid_rows = 0
     unmatched: dict[str, dict[str, object]] = {}
     ambiguous: dict[tuple[str, str, str, str], dict] = {}
@@ -178,7 +178,7 @@ def import_shift_export(
     booked_pairs: set[tuple[str, str]] = set()
     with db.transaction(immediate=True):
         for row in db.rows("""SELECT source_shift_id, task_name, title, start_at, end_at, location_name,
-            location_code, shift_key, shift_core_key,
+            location_code, shift_key, shift_core_key, canceled_at,
             CASE WHEN json_valid(source_payload)
                 THEN COALESCE(json_extract(source_payload,'$.location_address'),json_extract(source_payload,'$.address'))
             END AS address
@@ -211,6 +211,9 @@ def import_shift_export(
             candidates = cached_shifts[key]
             shift = match_workbook_shift(db, candidates, workbook_id, address)
             if shift:
+                if shift.get("canceled_at") is not None:
+                    stats["canceled_shift_rows"] += 1
+                    continue
                 sid = shift["source_shift_id"]
                 stats["matched_shifts"] += 1
             elif candidates:
@@ -324,7 +327,7 @@ def import_shift_export(
             db.issue(run_id, "warning", "EXCEL_SHIFT_UNMATCHED", "shift_export", None, {"count": len(unmatched), "keys": list(unmatched.values())[:50]})
         if invalid_rows:
             db.issue(run_id, "warning", "EXCEL_ROWS_INVALID", "shift_export", None, {"count": invalid_rows})
-    if not stats["rows"]:
+    if not stats["rows"] and not stats["canceled_shift_rows"]:
         if ambiguous:
             raise ValueError("No reservation rows could be matched unambiguously. See Data quality for the conflicting shifts.")
         raise ValueError("No usable reservation rows found in the selected date range.")

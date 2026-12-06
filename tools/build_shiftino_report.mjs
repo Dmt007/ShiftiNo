@@ -9,7 +9,7 @@ const rawSheet = wb.worksheets.getItem("Worksheet");
 rawSheet.name = "Panel Raw";
 
 const rawHeader = [["ID", "Task", "Title", "Start", "End", "Total capacity", "Booked", "Remaining capacity", "Status", "Canceled"]];
-const raw = data.raw.map(x => [x.id, x.task, x.title, x.start, x.end, x.capacity, x.booked, Math.max(0, (x.capacity || 0) - (x.booked || 0)), x.active ? "Active" : "Inactive", x.canceled || ""]);
+const raw = data.raw.map(x => [x.id, x.task, x.title, x.start, x.end, x.capacity, x.booked, x.canceled ? null : Math.max(0, (x.capacity || 0) - (x.booked || 0)), x.canceled ? "Canceled" : x.active ? "Active" : "Inactive", x.canceled || ""]);
 rawSheet.getRange("A1:L5000").clear({applyTo: "all"});
 rawSheet.getRange(`A1:J${raw.length + 1}`).values = rawHeader.concat(raw);
 rawSheet.getRange("A1:J1").format = {fill: "#1F4E78", font: {bold: true, color: "#FFFFFF"}, horizontalAlignment: "center", verticalAlignment: "center"};

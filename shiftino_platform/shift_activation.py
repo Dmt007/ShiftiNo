@@ -16,6 +16,11 @@ from .sources import CdpClient, SourceError
 _ACTIVATING = Lock()
 _progress = None
 _CONFIRMED = {"activated", "already_active"}
+_BATCH_SHIFTS_SQL = """WITH batch_shifts AS (
+    SELECT o.id,o.batch_id,o.period,o.title,o.task,o.template_start,o.start_at,o.end_at,o.message,o.shift_id,
+        CASE WHEN s.canceled_at IS NOT NULL THEN 'canceled' ELSE o.status END status
+    FROM opening_shifts o LEFT JOIN shifts s ON s.source_shift_id=o.shift_id
+)"""
 
 
 def _gregorian(template_stamp: str) -> str:
@@ -39,10 +44,10 @@ def save_batch(db: Database, rows_by_period: dict, *, workbooks=None, plans=()) 
 
 
 def batches(db: Database) -> list[dict]:
-    rows = db.rows("""SELECT b.id,b.created_at,s.period,COUNT(*) count,
+    rows = db.rows(f"""{_BATCH_SHIFTS_SQL} SELECT b.id,b.created_at,s.period,COUNT(*) count,
         SUM(s.status IN ('activated','already_active')) active, SUM(s.status='unconfirmed') unconfirmed,
         w.batch_id IS NOT NULL downloadable
-        FROM opening_batches b JOIN opening_shifts s ON s.batch_id=b.id
+        FROM opening_batches b JOIN batch_shifts s ON s.batch_id=b.id
         LEFT JOIN opening_workbooks w ON w.batch_id=b.id AND w.period=s.period
         GROUP BY b.id,s.period ORDER BY b.id DESC,s.period""")
     for row in rows:
@@ -78,7 +83,7 @@ def targets(db: Database, batch: int, period: str) -> list[dict]:
         raise ValueError("Choose Morning, Night or both files.")
     if not db.scalar("SELECT COUNT(*) FROM opening_batches WHERE id=?", (batch,)):
         raise ValueError("This template batch was not found.")
-    return db.rows("""SELECT * FROM opening_shifts WHERE batch_id=? AND (?='all' OR period=?)
+    return db.rows(f"""{_BATCH_SHIFTS_SQL} SELECT * FROM batch_shifts WHERE batch_id=? AND (?='all' OR period=?)
         ORDER BY start_at,id""", (batch, period, period))
 
 
@@ -95,6 +100,7 @@ def activation_progress(batch: int, period: str) -> dict | None:
 def _activate_pending(db: Database, client: CdpClient, pending: list[dict], job: dict) -> None:
     remaining = {row["id"]: row for row in pending}
     changed = {}
+    canceled = {}
     wait_left = 180
     retries_left = 3
 
@@ -132,8 +138,16 @@ def _activate_pending(db: Database, client: CdpClient, pending: list[dict], job:
             result = call(client.shift_page, params, page, next_url)
             last = result["last_page"]
             job["pages"] = last
-            for row_id, candidates in _page_matches(result["data"], remaining, first_day, last_day):
+            for row_id, matches in _page_matches(result["data"], remaining, first_day, last_day):
                 row = remaining[row_id]
+                candidates = {}
+                for sid, shift in matches.items():
+                    if shift.get("canceled_at"):
+                        canceled[row_id] = sid
+                    else:
+                        candidates[sid] = shift
+                if not candidates:
+                    continue
                 if len(candidates) != 1:
                     save(row_id, "ambiguous")
                     continue
@@ -146,7 +160,10 @@ def _activate_pending(db: Database, client: CdpClient, pending: list[dict], job:
                 except SourceError as exc:
                     save(row_id, "unconfirmed", sid, str(exc))
                     raise
-                save(row_id, status, sid)
+                if status == "canceled":
+                    canceled[row_id] = sid
+                else:
+                    save(row_id, status, sid)
             if not any(first_day <= row["start_at"][:10] <= last_day for row in remaining.values()) or page >= last:
                 return page
             next_url = result.get("next_url")
@@ -159,6 +176,8 @@ def _activate_pending(db: Database, client: CdpClient, pending: list[dict], job:
     for row_id, row in list(remaining.items()):
         if row_id in changed:
             save(row_id, "details_changed", changed[row_id])
+        elif row_id in canceled:
+            save(row_id, "canceled", canceled[row_id])
         elif row["status"] == "unconfirmed":
             save(row_id, "unconfirmed", row["shift_id"], row["message"])
         else:

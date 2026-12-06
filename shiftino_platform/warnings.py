@@ -14,6 +14,7 @@ from openpyxl import load_workbook
 
 from .db import Database, now
 from .keys import mobile_for_sms
+from .sms_recipients import SMS_TEST_CONTACT, with_test_recipient
 from .sources import CdpClient
 from .panel_sync import validate_range
 from .report_dimensions import (
@@ -156,8 +157,12 @@ def warning_identity_keys(row: dict) -> set[tuple[str, str]]:
     return {(kind, value) for kind, value in keys.items() if value}
 
 
-def warning_test_contact(db: Database) -> dict | None:
-    return next(iter(db.rows("SELECT name, mobile FROM warning_test_contact WHERE id=1")), None)
+def warning_test_contact(db: Database) -> dict:
+    return next(iter(db.rows("SELECT name, mobile FROM warning_test_contact WHERE id=1")), SMS_TEST_CONTACT)
+
+
+def warning_test_contacts(configured: dict | None) -> list[dict]:
+    return with_test_recipient([configured] if configured else [], SMS_TEST_CONTACT)
 
 
 def warning_test_row(contact: dict, batch: dict) -> dict:
@@ -167,18 +172,24 @@ def warning_test_row(contact: dict, batch: dict) -> dict:
     }
 
 
+def with_warning_test_contacts(rows: list[dict], batch: dict, test_contact: dict | None) -> list[dict]:
+    for contact in warning_test_contacts(test_contact):
+        rows = with_test_recipient(rows, warning_test_row(contact, batch))
+    return rows
+
+
 def warning_send_states(db: Database, rows: list[dict]) -> list[str]:
     sent_keys = {key for row in db.rows("SELECT mobile, source_user_id, employee_code FROM warning_dispatch_history")
                  for key in warning_identity_keys(row)}
     contact = warning_test_contact(db)
-    test_mobile = ("mobile", contact["mobile"]) if contact else None
+    test_mobiles = {("mobile", mobile_for_sms(c["mobile"])) for c in warning_test_contacts(contact)}
     listed_keys: set[tuple[str, str]] = set()
     states = []
     for row in rows:
         keys = warning_identity_keys(row)
         if row.get("sent_at"):
             states.append("Sent")
-        elif test_mobile in keys:
+        elif keys & test_mobiles:
             states.append("Test number")
         elif keys & sent_keys:
             states.append("Previously warned")
@@ -242,15 +253,19 @@ _ACCOUNT_ACTION_LOCK = threading.Lock()
 _PENDING_ACCOUNTS: dict[tuple[int, int], tuple[str, str | None]] = {}
 
 
-def update_warning_account(db: Database, batch_id: int, recipient_id: int, action: str) -> None:
+def update_warning_account(db: Database, batch_id: int, recipient_id: int, action: str, *, first_booking=False) -> None:
     statuses = {"mark_inactive": "manual_inactive", "deactivate": "verified_inactive", "activate": "verified_active"}
     if action not in statuses:
         raise ValueError("Choose an account action.")
-    key = (batch_id, recipient_id)
+    table = "first_booking_recipients" if first_booking else "warning_recipients"
+    gender_column = "w.gender" if first_booking else "w.sms_gender"
+    reason_columns = ("NULL AS absences_at_warning, w.deadline_at AS booking_deadline" if first_booking
+                      else "w.absence_count AS absences_at_warning, NULL AS booking_deadline")
+    key = (-batch_id if first_booking else batch_id, recipient_id)
     with _ACCOUNT_ACTION_LOCK:
-        rows = db.rows("""SELECT w.employee_code, w.mobile, w.name, COALESCE(w.sms_gender,u.gender) AS gender
-            FROM warning_recipients w LEFT JOIN users u ON u.source_user_id=w.source_user_id
-            WHERE w.batch_id=? AND w.rowid=? AND w.sent_at IS NOT NULL""", key)
+        rows = db.rows(f"""SELECT w.employee_code, w.mobile, w.name, {reason_columns}, COALESCE({gender_column},u.gender) AS gender
+            FROM {table} w LEFT JOIN users u ON u.source_user_id=w.source_user_id
+            WHERE w.batch_id=? AND w.rowid=? AND w.sent_at IS NOT NULL""", (batch_id, recipient_id))
         if not rows:
             raise ValueError("Choose a monitored recipient in this warning list.")
         code = (rows[0]["employee_code"] or "").strip()
@@ -263,14 +278,29 @@ def update_warning_account(db: Database, batch_id: int, recipient_id: int, actio
         if action != "mark_inactive":
             CdpClient().set_user_active(code, action == "activate")
         with db.transaction(immediate=True) as conn:
-            conn.execute("""UPDATE warning_recipients SET account_status=? WHERE sent_at IS NOT NULL
+            conn.execute(f"""UPDATE {table} SET account_status=? WHERE sent_at IS NOT NULL
                 AND (rowid=? OR report_mobile_for_sms(mobile)=?)""", (statuses[action], recipient_id, mobile))
+            other = "warning_recipients" if first_booking else "first_booking_recipients"
+            conn.execute(f"""UPDATE {other} SET account_status=? WHERE sent_at IS NOT NULL
+                AND report_mobile_for_sms(mobile)=?""", (statuses[action], mobile))
             if mobile and action == "activate":
                 conn.execute("UPDATE deactivation_notices SET closed=1 WHERE mobile=? AND closed=0", (mobile,))
             elif mobile:
                 gender = rows[0]["gender"] if rows[0]["gender"] in {"male", "female", "unknown"} else "unknown"
                 conn.execute("INSERT OR IGNORE INTO deactivation_notices(mobile,name,sms_gender) VALUES (?,?,?)",
                              (mobile, rows[0]["name"], gender))
+                recorded_at = now()
+                absences_after = None
+                if not first_booking:
+                    absences_after = conn.execute(WARNING_SHIFT_OUTCOMES_SQL +
+                        " SELECT COUNT(*) FROM shifts_by_person WHERE status='absent'",
+                        (batch_id, recipient_id, recorded_at)).fetchone()[0]
+                conn.execute("""INSERT INTO deactivation_reasons
+                    (notice_id,source,batch_id,action,recorded_at,absences_at_warning,absences_after_warning,booking_deadline)
+                    SELECT id,?,?,?,?,?,?,? FROM deactivation_notices WHERE mobile=? AND closed=0
+                    ON CONFLICT(notice_id,source,batch_id) DO NOTHING""",
+                    ("first_booking" if first_booking else "attendance", batch_id, action, recorded_at,
+                     rows[0]["absences_at_warning"], absences_after, rows[0]["booking_deadline"], mobile))
     finally:
         with _ACCOUNT_ACTION_LOCK:
             del _PENDING_ACCOUNTS[key]
@@ -293,11 +323,13 @@ def delete_warning_batch(db: Database, batch_id: int) -> dict:
         return dict(batch)
 
 
-def warning_workbook(rows: list[dict], test_contact: dict | None = None):
+def warning_workbook(rows: list[dict], test_contact: dict | None = None, *, batch: dict | None = None):
     workbook = load_workbook(WARNING_WORKBOOK, keep_links=False)
     sheet = workbook.active
     sheet.delete_rows(2, sheet.max_row - 1)
-    export_rows = [*rows, warning_test_row(test_contact, rows[0])] if rows and test_contact else rows
+    if batch is None and rows:
+        batch = rows[0]
+    export_rows = with_warning_test_contacts(rows, batch, test_contact) if batch is not None else rows
     for row_index, row in enumerate(export_rows, 2):
         values = warning_sms_values(row)
         sheet.append([values[key] for key in SMS_COLUMNS])
@@ -383,12 +415,11 @@ WARNING_SHIFT_OUTCOMES_SQL = f"""WITH report_window AS (
                {SHIFT_LOCATION_SQL} AS location, {attendance_outcome_sql("bounds.as_of")} AS outcome
         FROM recipient_users w
         JOIN shift_reservations r ON r.source_user_id=w.source_user_id
-        JOIN shifts s ON s.source_shift_id=r.source_shift_id
+        JOIN reportable_shifts s ON s.source_shift_id=r.source_shift_id
         CROSS JOIN report_window bounds
         {ATTENDANCE_JOIN_SQL}
-        WHERE s.canceled_at IS NULL
-          AND report_tehran_wall_time(s.start_at) BETWEEN w.sent_at AND bounds.as_of
-          AND {BOOKING_KIND_SQL}='booked' AND {REPORT_BOOKING_SQL}
+        WHERE report_tehran_wall_time(s.start_at) BETWEEN w.sent_at AND bounds.as_of
+          AND NULLIF(trim(r.canceled_at),'') IS NULL AND {BOOKING_KIND_SQL}='booked' AND {REPORT_BOOKING_SQL}
     ), shifts_by_person AS (
         SELECT recipient_id, mobile, source_shift_id, start_at, end_at, title, location,
                CASE WHEN MAX(outcome IS 'present') THEN 'present'

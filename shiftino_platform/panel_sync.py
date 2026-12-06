@@ -270,7 +270,7 @@ class PanelSync:
                 f'{stats["invalid_rows"]} invalid and {stats["ambiguous_shifts"]} ambiguous rows were skipped. '
                 'See Data quality for details.'
             )
-        elif not stats["attendance"]:
+        elif not stats["attendance"] and stats["rows"]:
             message = "Reservations were imported. The workbook has no attendance statuses in this range."
-        attempted = stats["rows"] + stats["invalid_rows"] + stats["ambiguous_shifts"]
+        attempted = stats["rows"] + stats["invalid_rows"] + stats["ambiguous_shifts"] + stats["canceled_shift_rows"]
         db.finish_run(step_id, "partial" if message else "succeeded", 1, attempted, stats["reservations"], message)

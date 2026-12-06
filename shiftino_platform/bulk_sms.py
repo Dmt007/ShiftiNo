@@ -13,6 +13,7 @@ from .keys import mobile_for_sms
 from .panel_ui import layout, table
 from .report_dimensions import TEHRAN
 from .sources import SourceError
+from .sms_recipients import SMS_TEST_CONTACT, with_test_recipient
 from .user_directory import account_status
 from .warnings import warning_sms_values
 from .warning_views import TABS_STYLE, warning_tabs
@@ -56,10 +57,44 @@ DEACTIVATION = """همکار شیفتینو،
 
 def notice_rows(db: Database, *, pending_only: bool = False) -> list[dict]:
     condition = "closed=0 AND sent_at IS NULL" if pending_only else "closed=0 OR sent_at IS NOT NULL"
-    rows = db.rows(f"""SELECT id,mobile,name,sms_gender AS gender,sent_at,CASE WHEN sent_at IS NULL THEN 'Pending' ELSE 'Sent' END AS status,
-        CASE WHEN sent_at IS NULL THEN id END AS notice_id FROM deactivation_notices
-        WHERE {condition} ORDER BY sent_at IS NOT NULL, id DESC""")
-    return [warning_sms_values(row) for row in rows]
+    rows = db.rows(f"""SELECT n.id,n.mobile,n.name,n.sms_gender AS gender,n.sent_at,
+        CASE WHEN n.sent_at IS NULL THEN 'Pending' ELSE 'Sent' END AS status,
+        CASE WHEN n.sent_at IS NULL THEN n.id END AS notice_id,
+        r.source,r.batch_id,r.action,report_tehran_wall_time(r.recorded_at) AS reason_time,
+        r.absences_at_warning,r.absences_after_warning,r.booking_deadline
+        FROM deactivation_notices n LEFT JOIN deactivation_reasons r ON r.notice_id=n.id
+        WHERE {condition} ORDER BY n.sent_at IS NOT NULL,n.id DESC,r.recorded_at,r.source,r.batch_id""")
+    notices = {}
+    for row in rows:
+        if row["id"] not in notices:
+            notice = {key: row[key] for key in ("id", "mobile", "name", "gender", "sent_at", "status", "notice_id")}
+            notices[row["id"]] = {**warning_sms_values(notice), "reasons": []}
+        if row["source"]:
+            notices[row["id"]]["reasons"].append({key: row[key] for key in (
+                "source", "batch_id", "action", "reason_time", "absences_at_warning", "absences_after_warning", "booking_deadline")})
+    return list(notices.values())
+
+
+def notice_reason_cell(row: dict) -> str:
+    if row["status"] == "Test SMS":
+        return "—"
+    lines = []
+    for reason in row.get("reasons", []):
+        if reason["source"] == "attendance":
+            detail = f'اخطار حضور · {reason["absences_at_warning"]} غیبت در بازهٔ اخطار'
+            if reason["absences_after_warning"] is not None:
+                detail += f' · {reason["absences_after_warning"]} غیبت پس از اخطار'
+        elif reason["source"] == "first_booking":
+            detail = "اخطار اولین رزرو · پایان مهلت بدون رزرو به‌موقع"
+            if reason["booking_deadline"]:
+                detail += f' · مهلت {reason["booking_deadline"][:16]}'
+        else:
+            detail = reason["source"]
+        method = "ثبت دستیِ حساب غیرفعال" if reason["action"] == "mark_inactive" else "غیرفعال‌سازی از پنل"
+        stamp = (reason["reason_time"] or "")[:16]
+        lines.append(f'<div dir="rtl" lang="fa">{escape(detail)}<br><small>فهرست {reason["batch_id"]} · '
+                     f'{method} · <bdi>{escape(stamp)}</bdi></small></div>')
+    return "".join(lines) or '<span lang="fa">دلیل ثبت نشده</span>'
 
 
 def update_notice_gender(db: Database, notice_id: int, gender: str) -> dict:
@@ -89,7 +124,7 @@ def record_notices(db: Database, ids: list[int]) -> None:
 def notice_workbook(rows: list[dict]) -> Workbook:
     workbook = Workbook()
     workbook.active.title = "Worksheet"
-    write_sheet(workbook.active, {"mobile": "mobile", "name": "Name"}, rows)
+    write_sheet(workbook.active, {"mobile": "mobile", "name": "Name"}, with_test_recipient(rows, SMS_TEST_CONTACT))
     return workbook
 
 
@@ -184,14 +219,17 @@ def campaign_workbook(mobiles: list[str], parameters: dict) -> Workbook:
     sheet = workbook.active
     sheet.title = "Worksheet"
     columns = {key: key for key in ("mobile", *parameters)}
-    write_sheet(sheet, columns, [{"mobile": number, **parameters} for number in mobiles])
+    rows = [{"mobile": number, **parameters} for number in mobiles]
+    write_sheet(sheet, columns, with_test_recipient(rows, {**SMS_TEST_CONTACT, **parameters}))
     return workbook
 
 
 def bulk_sms_page(templates: dict[str, str], fields: dict | None = None, error: str = "", *, notices: list[dict] | None = None) -> str:
     fields = fields or {}
-    notices = notices or []
-    example_name = notices[0]["name"] if notices else "{Name}"
+    notices = with_test_recipient(notices or [], {**SMS_TEST_CONTACT, "status": "Test SMS"})
+    pending = sum(row["status"] == "Pending" for row in notices)
+    example = next((row for row in notices if row["status"] == "Pending"), notices[-1])
+    notice_download = "Download pending notices" if pending else "Download test SMS Excel"
     campaign = fields.get("campaign")
     if campaign not in CAMPAIGNS:
         campaign = "black-friday-bonus"
@@ -218,8 +256,8 @@ def bulk_sms_page(templates: dict[str, str], fields: dict | None = None, error: 
     {field("reservation_start_hour", "Start time (24h)", "text")}{field("reservation_end_hour", "End time (24h)", "text")}</div></fieldset>
     <label class="sms-wide sms-active-only"{' hidden' if is_notice else ''}><input type="checkbox" name="active_only" value="1"{' checked' if fields.get('active_only', '1') == '1' else ''}>Active users only</label>
     <input type="hidden" name="active_only" value="0">
-    <p class="sms-wide sms-feedback sms-audience"{'' if is_notice else ' hidden'}>Recipients: pending deactivation notices.</p>
-    <div class="sms-wide"><button class="button primary">Download Excel</button></div>
+    <p class="sms-wide sms-feedback sms-audience"{'' if is_notice else ' hidden'}>{'Recipients: pending notices and the test contact.' if pending else 'Recipient: test contact only.'}</p>
+    <div class="sms-wide"><button class="button primary" data-notice-label="{notice_download}">{notice_download if is_notice else 'Download Excel'}</button></div>
     <p class="sms-wide sms-feedback" role="status">{escape(error)}</p></form></section>
     <section class="panel"><header class="section-heading"><h2>SMS preview</h2><span class="sms-campaign">{CAMPAIGNS[campaign]}</span></header>
     <pre class="sms-preview" dir="rtl" lang="fa">{escape(templates[campaign])}</pre>
@@ -228,12 +266,13 @@ def bulk_sms_page(templates: dict[str, str], fields: dict | None = None, error: 
     <input type="hidden" name="campaign" value="{campaign}">
     <label>Message template<textarea name="message" rows="7" dir="rtl" lang="fa" required>{escape(templates[campaign])}</textarea></label>
     <div class="sms-parameters">Parameters: <span class="bonus-tokens"{' hidden' if is_notice else ''}>{' · '.join('<code>{' + key + '}</code>' for key in PARAMETERS)}</span>
-    <code class="name-token" data-notice="{notices[0]['id'] if notices else ''}" data-example="{escape(example_name)}"{'' if is_notice else ' hidden'}>{{Name}}</code>
+    <code class="name-token" data-notice="{example.get('id', '')}" data-example="{escape(example['name'])}"{'' if is_notice else ' hidden'}>{{Name}}</code>
     <span class="reservation-tokens"{' hidden' if reservation_attrs else ''}> · {' · '.join('<code>{' + key + '}</code>' for key in RESERVATION_PARAMETERS)}</span></div>
     <button class="button" type="submit">Save template</button>
     <span class="sms-feedback" role="status"></span></form></details></section></div>"""
-    pending = sum(row["status"] == "Pending" for row in notices)
     def gender_cell(row: dict) -> str:
+        if row["status"] == "Test SMS":
+            return "—"
         gender = row["gender"] if row.get("gender") in GENDERS else "unknown"
         if row["status"] == "Sent":
             return GENDERS.get(gender, "Unknown")
@@ -247,10 +286,12 @@ def bulk_sms_page(templates: dict[str, str], fields: dict | None = None, error: 
     controls = (f'<form id="record-notices" method="post" action="{NOTICE_SENT_PATH}">'
                 '<button class="button">Mark selected as sent</button></form>') if pending else ""
     pool = table(f"Deactivation SMS pool · {pending} pending", notices,
-                 {"name": "Person / SMS name", "gender": "Gender", "mobile": "Mobile", "status": "SMS status", "sent_at": "Recorded sent (Tehran)"},
+                 {"name": "Person / SMS name", "gender": "Gender", "mobile": "Mobile", "reasons": "Deactivation reason",
+                  "status": "SMS status", "sent_at": "Recorded sent (Tehran)"},
                  actions=controls, selection="notice_id" if pending else "", selection_form="record-notices",
                  empty="Accounts marked inactive in monitoring will appear here.", render_cells={
-                     "gender": gender_cell, "name": lambda row: f'<bdi class="notice-name">{escape(row["name"])}</bdi>'})
+                     "gender": gender_cell, "reasons": notice_reason_cell,
+                     "name": lambda row: f'<bdi class="notice-name">{escape(row["name"])}</bdi>'})
     content += f'<div class="sms-pool"{"" if is_notice else " hidden"}>{pool}</div>'
     return layout(PATH, "Bulk SMS", "", content, style=TABS_STYLE + STYLE, script=SCRIPT)
 
@@ -305,7 +346,8 @@ function selectTemplate() {
     document.querySelector('.bonus-tokens').hidden = notice;
     form.querySelector('.sms-active-only').hidden = notice;
     form.querySelector('.sms-audience').hidden = !notice;
-    form.querySelector('.sms-wide button').textContent = notice ? 'Download pending notices' : 'Download Excel';
+    const download = form.querySelector('.sms-wide button');
+    download.textContent = notice ? download.dataset.noticeLabel : 'Download Excel';
     const reservation = form.querySelector('.sms-reservation');
     reservation.hidden = reservation.disabled = option.value !== 'black-friday-bonus';
     document.querySelector('.reservation-tokens').hidden = reservation.hidden;

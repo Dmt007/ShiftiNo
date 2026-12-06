@@ -94,6 +94,20 @@ CREATE INDEX IF NOT EXISTS idx_shifts_task_start ON shifts(task_name, start_at);
 CREATE INDEX IF NOT EXISTS idx_shifts_date_task_location ON shifts(start_at, task_name, location_name, is_active);
 CREATE INDEX IF NOT EXISTS idx_shifts_last_seen ON shifts(last_seen_at);
 
+-- An older workbook may have created a local shift before the live list was synced.
+CREATE VIEW IF NOT EXISTS reportable_shifts AS
+SELECT s.* FROM shifts s
+WHERE s.canceled_at IS NULL AND (s.source_shift_id NOT LIKE 'excel-shift:%' OR NOT EXISTS (
+  SELECT 1 FROM shifts canceled
+  WHERE canceled.source_shift_id NOT LIKE 'excel-shift:%' AND canceled.canceled_at IS NOT NULL
+    AND canceled.shift_core_key=s.shift_core_key
+    AND (canceled.shift_key=s.shift_key OR (
+      (s.location_code IS NULL OR canceled.location_code IS NULL OR s.location_code=canceled.location_code)
+      AND NOT EXISTS (SELECT 1 FROM shifts exact
+        WHERE exact.shift_key=s.shift_key AND exact.source_shift_id NOT LIKE 'excel-shift:%')
+    ))
+));
+
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   source_user_id TEXT NOT NULL UNIQUE,
@@ -223,6 +237,18 @@ CREATE TABLE IF NOT EXISTS deactivation_notices (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_current_deactivation_notice
   ON deactivation_notices(mobile) WHERE closed=0;
 
+CREATE TABLE IF NOT EXISTS deactivation_reasons (
+  notice_id INTEGER NOT NULL REFERENCES deactivation_notices(id) ON DELETE CASCADE,
+  source TEXT NOT NULL,
+  batch_id INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  absences_at_warning INTEGER,
+  absences_after_warning INTEGER,
+  booking_deadline TEXT,
+  PRIMARY KEY (notice_id, source, batch_id)
+);
+
 CREATE TABLE IF NOT EXISTS warning_batches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   date_from TEXT NOT NULL,
@@ -268,6 +294,35 @@ CREATE TABLE IF NOT EXISTS warning_test_contact (
   name TEXT NOT NULL,
   mobile TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS first_booking_batches (
+  id INTEGER PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  minimum_weeks INTEGER NOT NULL CHECK (minimum_weeks > 0),
+  deadline_weeks INTEGER NOT NULL CHECK (deadline_weeks > 0),
+  message_template TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS first_booking_recipients (
+  id INTEGER PRIMARY KEY,
+  batch_id INTEGER NOT NULL REFERENCES first_booking_batches(id) ON DELETE CASCADE,
+  source_user_id TEXT NOT NULL,
+  employee_code TEXT,
+  mobile TEXT NOT NULL,
+  name TEXT NOT NULL,
+  gender TEXT,
+  joined_at TEXT NOT NULL,
+  weeks_without_booking INTEGER NOT NULL,
+  exported_at TEXT,
+  sent_at TEXT,
+  received_at TEXT,
+  deadline_at TEXT,
+  account_status TEXT,
+  UNIQUE(batch_id,mobile)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_first_booking_sent_user
+  ON first_booking_recipients(source_user_id) WHERE sent_at IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_first_booking_sent_mobile
+  ON first_booking_recipients(mobile) WHERE sent_at IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at DESC);
 

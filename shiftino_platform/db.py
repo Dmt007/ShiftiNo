@@ -64,6 +64,7 @@ class Database:
                   AND report_mobile_for_sms(w.mobile) IS NOT NULL
                   AND NOT EXISTS (SELECT 1 FROM deactivation_notices n WHERE n.mobile=report_mobile_for_sms(w.mobile))
                 ORDER BY w.sent_at DESC,w.rowid DESC""")
+            self._backfill_deactivation_reasons()
             self.conn.execute("""UPDATE deactivation_notices AS n SET sms_gender=(
                 SELECT COALESCE(w.sms_gender,u.gender) FROM warning_recipients w
                 LEFT JOIN users u ON u.source_user_id=w.source_user_id
@@ -76,6 +77,25 @@ class Database:
                 SELECT batch_id, mobile, source_user_id, employee_code, sent_at
                 FROM warning_recipients WHERE sent_at IS NOT NULL""")
             self.conn.commit()
+
+    def _backfill_deactivation_reasons(self) -> None:
+        # Older attendance actions identify the recipient and batch. Account status alone
+        # is shared between workflows and cannot identify the cause of an episode.
+        self.conn.execute("""WITH events AS (
+            SELECT a.id, a.action, a.created_at, w.batch_id, w.absence_count, report_mobile_for_sms(w.mobile) AS mobile
+            FROM audit_log a JOIN warning_recipients w
+              ON w.batch_id=json_extract(a.details_json,'$.batch') AND w.rowid=json_extract(a.details_json,'$.recipient')
+            WHERE a.action IN ('warning_account_mark_inactive','warning_account_deactivate','warning_account_activate')
+        )
+        INSERT OR IGNORE INTO deactivation_reasons
+            (notice_id,source,batch_id,action,recorded_at,absences_at_warning)
+        SELECT n.id,'attendance',e.batch_id,substr(e.action,17),e.created_at,e.absence_count
+        FROM deactivation_notices n JOIN events e ON e.mobile=n.mobile
+        WHERE n.closed=0 AND e.action<>'warning_account_activate'
+          AND NOT EXISTS (SELECT 1 FROM deactivation_notices other WHERE other.mobile=n.mobile AND other.id<>n.id)
+          AND NOT EXISTS (SELECT 1 FROM events a WHERE a.mobile=n.mobile AND a.id>e.id AND a.action='warning_account_activate')
+          AND NOT EXISTS (SELECT 1 FROM deactivation_reasons r WHERE r.notice_id=n.id)
+        ORDER BY e.id""")
 
     def _migrate_warning_batches(self, schema: str) -> None:
         columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(warning_batches)")}
@@ -114,6 +134,7 @@ class Database:
 
     def _migrate_existing_schema(self) -> None:
         migrations = {
+            "first_booking_recipients": {"exported_at": "TEXT", "received_at": "TEXT"},
             "sync_runs": {
                 "last_successful_snapshot_id": "INTEGER",
                 "retry_count": "INTEGER NOT NULL DEFAULT 0",

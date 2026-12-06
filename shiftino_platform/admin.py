@@ -16,7 +16,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 from zoneinfo import ZoneInfo
 
-from . import bulk_sms, campaigns
+from . import bulk_sms, campaigns, first_booking
+from .first_booking_views import page as first_booking_page
 from .campaign_views import render_campaigns
 from .capacity_opening import DEFAULT_PREPAYMENT_TOMANS, PERIOD_NAMES, prepare_opening
 from . import shift_activation
@@ -97,21 +98,21 @@ def last_data_update(db: Database) -> dict[str, str] | None:
     return {"datetime": local.isoformat(timespec="seconds"), "label": f"{local:%Y-%m-%d %H:%M} Tehran"}
 
 
-def shift_attendance_counts(db: Database, where: str = "s.canceled_at IS NULL", args=()) -> dict[str, dict]:
+def shift_attendance_counts(db: Database, where: str = "1", args=()) -> dict[str, dict]:
     rows = db.rows(f"""SELECT source_shift_id,
         SUM(kind IS 'booked') reserved_detail, SUM(kind IS 'canceled') canceled_detail,
         SUM(outcome IS 'present') present_count, SUM(outcome IS 'absent') absent_count
         FROM (
             SELECT s.source_shift_id, {BOOKING_KIND_SQL} kind, {ATTENDANCE_OUTCOME_SQL} outcome
-            FROM shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
+            FROM reportable_shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
             {ATTENDANCE_JOIN_SQL} WHERE {where} AND {REPORT_BOOKING_SQL}
         ) GROUP BY source_shift_id""", args)
     return {row.pop("source_shift_id"): row for row in rows}
 
 
 def dashboard(db: Database) -> dict:
-    metrics = dict(db.rows("SELECT COUNT(*) total, COALESCE(SUM(booked_count),0) reserved, COALESCE(SUM(CASE WHEN is_active=1 THEN MAX(0,total_capacity-booked_count) ELSE 0 END),0) open FROM shifts WHERE canceled_at IS NULL")[0])
-    metrics.update(dict(db.rows("SELECT SUM(CASE WHEN is_active=1 THEN 1 ELSE 0 END) active_shifts, SUM(CASE WHEN booked_count>total_capacity THEN 1 ELSE 0 END) over_capacity FROM shifts WHERE canceled_at IS NULL")[0]))
+    metrics = dict(db.rows("SELECT COUNT(*) total, COALESCE(SUM(booked_count),0) reserved, COALESCE(SUM(CASE WHEN is_active=1 THEN MAX(0,total_capacity-booked_count) ELSE 0 END),0) open FROM reportable_shifts")[0])
+    metrics.update(dict(db.rows("SELECT SUM(CASE WHEN is_active=1 THEN 1 ELSE 0 END) active_shifts, SUM(CASE WHEN booked_count>total_capacity THEN 1 ELSE 0 END) over_capacity FROM reportable_shifts")[0]))
     attendance_by_shift = shift_attendance_counts(db)
     metrics["present"] = sum(row["present_count"] for row in attendance_by_shift.values())
     metrics["absent"] = sum(row["absent_count"] for row in attendance_by_shift.values())
@@ -119,7 +120,7 @@ def dashboard(db: Database) -> dict:
     grouped = {}
     for shift in db.rows(f"""SELECT s.source_shift_id,substr(s.start_at, 1, 10) work_date,s.task_name,
         {SHIFT_LOCATION_SQL} location,s.total_capacity,s.booked_count,s.is_active,{SHIFT_PERIOD_SQL} shift_name
-        FROM shifts s WHERE s.canceled_at IS NULL"""):
+        FROM reportable_shifts s"""):
         work_date = shift["work_date"]
         shift_name = shift["shift_name"]
         location = shift["location"]
@@ -143,7 +144,7 @@ def dashboard(db: Database) -> dict:
 
 
 def shift_performance_rows(db: Database, date_from: str = "", date_to: str = "", task: str = "", location: str = "") -> list[dict]:
-    conditions, args = ["s.canceled_at IS NULL"], []
+    conditions, args = [], []
     if date_from:
         conditions.append("s.start_at >= date(?)")
         args.append(date_from)
@@ -155,11 +156,11 @@ def shift_performance_rows(db: Database, date_from: str = "", date_to: str = "",
     if location:
         conditions.append(f"{SHIFT_LOCATION_SQL}=?")
         args.append(location_filter)
-    where = " AND ".join(conditions)
+    where = " AND ".join(conditions) or "1"
     shifts = db.rows(f"""SELECT s.source_shift_id,substr(s.start_at, 1, 10) work_date,s.task_name,
         {SHIFT_PERIOD_SQL} shift_name,{SHIFT_LOCATION_SQL} location,
         s.total_capacity,s.booked_count,s.is_active
-        FROM shifts s WHERE {where}
+        FROM reportable_shifts s WHERE {where}
         ORDER BY work_date DESC,s.task_name,location,shift_name""", args)
     if task_filter:
         shifts = [shift for shift in shifts if plan_key("", shift["task_name"], None, "")[1] == task_filter]
@@ -216,7 +217,7 @@ def shift_performance_rows(db: Database, date_from: str = "", date_to: str = "",
 
 
 def people_performance_rows(db: Database, date_from: str = "", date_to: str = "") -> list[dict]:
-    conditions = ["s.canceled_at IS NULL"]
+    conditions = [REPORT_BOOKING_SQL]
     args = []
     if date_from:
         conditions.append("s.start_at >= date(?)"); args.append(date_from)
@@ -226,8 +227,8 @@ def people_performance_rows(db: Database, date_from: str = "", date_to: str = ""
     rows = db.rows(f"""WITH facts AS (
         SELECT r.source_user_id, substr(s.start_at, 1, 10) work_date,
             {BOOKING_KIND_SQL} kind, {ATTENDANCE_OUTCOME_SQL} outcome
-        FROM shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
-        {ATTENDANCE_JOIN_SQL} WHERE {' AND '.join(conditions)} AND {REPORT_BOOKING_SQL}
+        FROM reportable_shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
+        {ATTENDANCE_JOIN_SQL} WHERE {' AND '.join(conditions)}
     ), totals AS (
         SELECT source_user_id,
             SUM(kind IS 'booked') reserved_count, SUM(kind IS 'canceled') canceled_count,
@@ -254,14 +255,14 @@ def people_performance_rows(db: Database, date_from: str = "", date_to: str = ""
 
 
 def attendance_audit_source(date_from: str, date_to: str) -> tuple[str, list]:
-    conditions, args = ["s.canceled_at IS NULL"], []
+    conditions, args = [REPORT_BOOKING_SQL], []
     if date_from:
         conditions.append("s.start_at>=date(?)"); args.append(date_from)
     if date_to:
         conditions.append("s.start_at<date(?, '+1 day')"); args.append(date_to)
-    return f"""FROM shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
+    return f"""FROM reportable_shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
         JOIN users u ON u.source_user_id=r.source_user_id
-        {ATTENDANCE_JOIN_SQL} WHERE {' AND '.join(conditions)} AND {REPORT_BOOKING_SQL}""", args
+        {ATTENDANCE_JOIN_SQL} WHERE {' AND '.join(conditions)}""", args
 
 
 def attendance_audit_rows(
@@ -413,11 +414,11 @@ class Handler(BaseHTTPRequestHandler):
             fields = {k: v[0] for k, v in parse_qs(self.read_request_text()).items()}
             if fields.get("campaign") == bulk_sms.NOTICE:
                 pending = bulk_sms.notice_rows(self.db, pending_only=True)
-                if not pending:
-                    raise ValueError("No pending deactivation notices to export.")
-                return self.send_workbook(bulk_sms.notice_workbook(pending), bulk_sms.NOTICE,
-                    {"campaign": bulk_sms.NOTICE, "rows": len(pending)},
-                    summary=f"Exported {len(pending)} pending notices. Mark recipients as sent after sending.")
+                workbook = bulk_sms.notice_workbook(pending)
+                staff_count = workbook.active.max_row - 2  # Exclude the header and test contact.
+                return self.send_workbook(workbook, bulk_sms.NOTICE,
+                    {"campaign": bulk_sms.NOTICE, "rows": workbook.active.max_row - 1, "test_sms": True},
+                    summary=f"Exported {staff_count} pending notices. The test number is last.")
             parameters = bulk_sms.campaign_parameters(fields)
             audience = fields.get("active_only", "1")
             if audience not in ("0", "1"):
@@ -435,11 +436,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_body(bulk_sms.bulk_sms_page(bulk_sms.campaign_templates(self.db), fields, str(exc),
                                   notices=bulk_sms.notice_rows(self.db)), status)
         campaign = fields["campaign"]
-        details = {"campaign": campaign, "active_only": active_only, "rows": len(mobiles), "invalid": invalid, "duplicates": duplicates,
+        workbook = bulk_sms.campaign_workbook(mobiles, parameters)
+        count = workbook.active.max_row - 1
+        details = {"campaign": campaign, "active_only": active_only, "rows": count, "test_sms": True, "invalid": invalid, "duplicates": duplicates,
                    **{key: str(value) for key, value in parameters.items()}}
-        summary = (f"Exported {len(mobiles):,} unique mobile numbers. "
+        summary = (f"Exported {count:,} unique mobile numbers. The test number is last. "
                    f"Skipped {invalid} invalid or missing numbers and {duplicates} duplicates.")
-        return self.send_workbook(bulk_sms.campaign_workbook(mobiles, parameters), campaign, details, summary=summary)
+        return self.send_workbook(workbook, campaign, details, summary=summary)
 
     def serve_hr_report(self, query: dict[str, list[str]], export: bool = False) -> None:
         view = query.get("view", ["staffing"])[0]
@@ -683,12 +686,75 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Location", target)
         self.end_headers()
 
+    def first_booking_request(self, form, *, post=False):
+        fields = {k: values[0] for k, values in form.items()}
+        as_of = first_booking.local_now()
+        try:
+            if not post and not fields.get("download"):
+                return self.send_body(first_booking_page(self.db, fields))
+            if post and fields.get("action") == "prepare":
+                batch_id = first_booking.prepare(self.db, fields, as_of)
+                target = with_query(first_booking.PATH, {"batch": batch_id})
+            else:
+                batch_id = sqlite_id(fields.get("batch", ""), "Choose a saved first-booking list.")
+                batch = first_booking.batch_info(self.db, batch_id)
+                if not post:
+                    if fields["download"] == "text":
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/plain; charset=utf-8")
+                        self.send_header("Content-Disposition", f'attachment; filename="first-booking-{batch_id}.txt"')
+                        data = batch["message_template"].encode("utf-8")
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        return self.wfile.write(data)
+                    if fields["download"] != "xlsx":
+                        raise ValueError("Choose an SMS export format.")
+                    book = first_booking.export_list(self.db, batch, as_of)
+                    return self.send_workbook(book, f"first-booking-{batch_id}", {"batch": batch_id, "rows": book.active.max_row - 1})
+                action = fields.get("action")
+                if action == "update_gender":
+                    first_booking.update_gender(self.db, batch, fields.get("mobile"), fields.get("gender"), as_of)
+                elif action == "record":
+                    first_booking.record(self.db, batch_id, form.get("recipient", []), fields.get("sent_at"), as_of,
+                                         fields.get("received_at", ""))
+                elif action == "confirm_receipt":
+                    person = sqlite_id(fields.get("person", ""), "Choose a monitored recipient.")
+                    first_booking.confirm_receipt(self.db, batch_id, person, fields.get("received_at"), as_of)
+                elif action in {"mark_inactive", "deactivate", "activate"}:
+                    person = sqlite_id(fields.get("person", ""), "Choose a monitored recipient.")
+                    row = next((r for r in first_booking.monitoring(self.db, as_of)
+                                if r["id"] == person and r["batch_id"] == batch_id), None)
+                    if (not row or not row["identity_current"]
+                            or (action == "activate" and row["account_status"] not in ("manual_inactive", "verified_inactive"))
+                            or (action != "activate" and not row["deadline_missed"])):
+                        raise ValueError("Refresh monitoring. This account is no longer eligible for that action.")
+                    update_warning_account(self.db, batch_id, person, action, first_booking=True)
+                else:
+                    raise ValueError("Unsupported first-booking warning action.")
+                target = (with_query(first_booking.PATH, {"batch": batch_id}) + "#warning-recipients"
+                          if action == "update_gender" else with_query(first_booking.PATH, {"view": "monitor"}))
+            self.db.audit("first_booking_" + fields["action"], self.client_address[0], self.path, {"batch": batch_id})
+        except (ValueError, SourceError) as exc:
+            # Render the builder even when the underlying directory has never been synced.
+            if fields.get("action") in ("activate", "deactivate", "mark_inactive", "confirm_receipt"):
+                fields["view"] = "monitor"
+            return self.send_body(first_booking_page(self.db, fields, error=str(exc)), 400)
+        self.send_response(303)
+        self.send_header("Location", target)
+        self.end_headers()
+
     def do_POST(self) -> None:
         if not self._authorized():
             return self.send_json({"error": "unauthorized"}, 401)
         if not self._same_origin_write():
             return self.send_json({"error": "Submit changes from the Shiftino panel."}, 403)
         parsed = urlparse(self.path)
+        if parsed.path == first_booking.PATH:
+            try:
+                form = parse_qs(self.read_request_text(), keep_blank_values=True)
+            except (OSError, ValueError) as exc:
+                return self.send_json({"error": str(exc)}, 400)
+            return self.first_booking_request(form, post=True)
         if parsed.path == campaigns.BUDGET_PATH:
             return self.save_campaign_budget()
         if parsed.path == campaigns.PATH:
@@ -908,6 +974,8 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         query = parse_qs(parsed.query)
         requested_page = query.get("page", ["1"])[0]
+        if path == first_booking.PATH:
+            return self.first_booking_request(query)
         if path == campaigns.PATH:
             return self.serve_campaigns(query)
         if path == campaigns.EXPORT:
@@ -982,10 +1050,8 @@ class Handler(BaseHTTPRequestHandler):
             if not recipients:
                 return self.send_json({"error": "This warning batch was not found."}, 404)
             rows = [row for row in recipients if row["status"] == "To send"]
-            if not rows:
-                return self.send_json({"error": "No recipients in this list are eligible for another warning."}, 409)
             test_contact = warning_test_contact(self.db)
-            return self.send_workbook(warning_workbook(rows, test_contact), f"attendance-warnings-{batch_id}",
+            return self.send_workbook(warning_workbook(rows, test_contact, batch=recipients[0]), f"attendance-warnings-{batch_id}",
                                       {"batch": batch_id, "rows": len(rows), "test_sms": test_contact is not None})
         if path == "/performance":
             date_from = query.get("date_from", [""])[0]

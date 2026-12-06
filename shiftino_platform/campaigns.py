@@ -103,12 +103,11 @@ _ROSTER_SQL = """WITH identified AS (
     )"""
 _BOOKING_JOIN_SQL = """JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
     JOIN roster p ON p.source_user_id=r.source_user_id"""
-_VALID_BOOKING_SQL = f"""s.canceled_at IS NULL AND NULLIF(trim(r.canceled_at),'') IS NULL
+_VALID_BOOKING_SQL = f"""NULLIF(trim(r.canceled_at),'') IS NULL
     AND {BOOKING_KIND_SQL}='booked' AND {REPORT_BOOKING_SQL}"""
 _ATTENDANCE_JOIN_SQL = """JOIN attendance_events a ON a.source_shift_id=s.source_shift_id
     JOIN roster p ON p.source_user_id=a.source_user_id"""
-_VALID_ATTENDANCE_SQL = f"""s.canceled_at IS NULL
-    AND report_attendance_outcome(a.status,{ATTENDANCE_RAW_SQL},NULL,NULL,NULL)='present'"""
+_VALID_ATTENDANCE_SQL = f"""report_attendance_outcome(a.status,{ATTENDANCE_RAW_SQL},NULL,NULL,NULL)='present'"""
 # An Excel copy counts as the live shift when its identity resolves uniquely.
 _ATTENDANCE_SHIFT_SQL = """CASE WHEN s.source_shift_id LIKE 'excel-shift:%' THEN COALESCE(
     (SELECT CASE WHEN COUNT(*)=1 THEN MIN(real.source_shift_id) END FROM shifts real
@@ -126,14 +125,14 @@ def summaries(db: Database, campaign_ids: list[int]) -> dict[int, dict]:
         SELECT id,date_from,date_to,minimum_bookings FROM reservation_campaigns WHERE id IN ({placeholders})
     ), booked AS (
         SELECT c.id,p.person_id,COUNT(DISTINCT r.source_shift_id) bookings
-        FROM selected c JOIN shifts s ON s.start_at>=c.date_from AND s.start_at<date(c.date_to,'+1 day')
+        FROM selected c JOIN reportable_shifts s ON s.start_at>=c.date_from AND s.start_at<date(c.date_to,'+1 day')
         {_BOOKING_JOIN_SQL} WHERE {_VALID_BOOKING_SQL}
         GROUP BY c.id,p.person_id
     ), active_roster AS (
         SELECT DISTINCT person_id FROM roster WHERE is_active=1
     ), attended_shifts AS (
         SELECT c.id,p.person_id,c.minimum_bookings,COUNT(DISTINCT {_ATTENDANCE_SHIFT_SQL}) shifts
-        FROM selected c JOIN shifts s ON s.start_at>=c.date_from AND s.start_at<date(c.date_to,'+1 day')
+        FROM selected c JOIN reportable_shifts s ON s.start_at>=c.date_from AND s.start_at<date(c.date_to,'+1 day')
         {_ATTENDANCE_JOIN_SQL} WHERE {_VALID_ATTENDANCE_SQL}
         GROUP BY c.id,p.person_id
     ), attendance AS (
@@ -176,12 +175,12 @@ def participants(db: Database, campaign: dict) -> list[dict]:
     dates = (campaign["date_from"], campaign["date_to"])
     rows = db.rows(f"""{_ROSTER_SQL}, booked AS (
         SELECT p.person_id, COUNT(DISTINCT r.source_shift_id) bookings
-        FROM shifts s {_BOOKING_JOIN_SQL}
+        FROM reportable_shifts s {_BOOKING_JOIN_SQL}
         WHERE s.start_at>=? AND s.start_at<date(?, '+1 day') AND {_VALID_BOOKING_SQL}
         GROUP BY p.person_id
     ), attended AS (
         SELECT p.person_id, COUNT(DISTINCT {_ATTENDANCE_SHIFT_SQL}) shifts
-        FROM shifts s {_ATTENDANCE_JOIN_SQL}
+        FROM reportable_shifts s {_ATTENDANCE_JOIN_SQL}
         WHERE s.start_at>=? AND s.start_at<date(?, '+1 day') AND {_VALID_ATTENDANCE_SQL}
         GROUP BY p.person_id
     )

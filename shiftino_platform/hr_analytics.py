@@ -76,7 +76,7 @@ def _staffing(db: Database, fields: dict[str, str]) -> HrReport:
         {SHIFT_PERIOD_SQL} shift_name,COUNT(*) shift_count,SUM(s.booked_count) booked,
         SUM(CASE WHEN is_active=1 THEN s.total_capacity ELSE 0 END) opened_capacity,
         SUM(CASE WHEN is_active=1 THEN MAX(0,s.total_capacity-s.booked_count) ELSE 0 END) open_capacity
-        FROM shifts s WHERE s.canceled_at IS NULL AND s.start_at>=? AND s.start_at<date(?, '+1 day')
+        FROM reportable_shifts s WHERE s.start_at>=? AND s.start_at<date(?, '+1 day')
         GROUP BY work_date,s.task_name,location,shift_name""", (fields["date_from"], fields["date_to"]))
     actual = defaultdict(Counter)
     for row in shifts:
@@ -133,9 +133,9 @@ def _booking_facts(db: Database, fields: dict[str, str], now: datetime, *, start
         {SHIFT_PERIOD_SQL} shift_name,r.status reservation_status,a.status attendance_status,{ATTENDANCE_RAW_SQL} attendance_raw,
         {ATTENDANCE_OBSERVED_SQL} attendance_observed_at,
         COALESCE(json_extract(r.source_payload,'$.canceled_at'),json_extract(r.source_payload,'$.cancelled_at')) source_canceled_at
-        FROM shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
+        FROM reportable_shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
         {ATTENDANCE_JOIN_SQL}
-        WHERE s.canceled_at IS NULL AND s.start_at>=? AND s.start_at<date(?, '+1 day') AND {REPORT_BOOKING_SQL}""",
+        WHERE s.start_at>=? AND s.start_at<date(?, '+1 day') AND {REPORT_BOOKING_SQL}""",
         (fields["date_from"], fields["date_to"]))
     for row in rows:
         key = plan_key(row["work_date"], row["task_name"], row["location"], row["shift_name"])

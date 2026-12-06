@@ -16,6 +16,7 @@ NAVIGATION = (
         ("/shift-performance", "Shift performance", "chart-column"),
         ("/performance", "People performance", "users-round"), ("/attendance-audit", "Attendance audit", "clipboard-check"),
         ("/attendance-warnings", "Attendance warnings", "bell-ring"),
+        ("/first-booking-warnings", "First booking warnings", "bell-ring"),
     )),
     ("Records", (
         ("/shifts", "Shifts", "calendar-clock"), ("/reservations", "Reservations", "ticket-check"),

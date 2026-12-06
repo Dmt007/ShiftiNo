@@ -92,7 +92,7 @@ def attendance_outcome_sql(as_of: str) -> str:
 
 ATTENDANCE_OUTCOME_SQL = attendance_outcome_sql("strftime('%Y-%m-%dT%H:%M:%SZ','now')")
 UNIQUE_REAL_SHIFT_SQL = """(SELECT COUNT(*) FROM shifts other
-    WHERE other.shift_core_key={shift}.shift_core_key AND other.canceled_at IS NULL
+    WHERE other.shift_core_key={shift}.shift_core_key
       AND other.source_shift_id NOT LIKE 'excel-shift:%')=1"""
 
 WORKBOOK_BOOKING_ID_SQL = "COALESCE(r.workbook_reservation_id,r.source_reservation_id)"
@@ -102,18 +102,18 @@ REPORT_BOOKING_SQL = f"""(r.source_shift_id NOT LIKE 'excel-shift:%' OR NOT EXIS
     JOIN shifts real ON real.source_shift_id=canonical.source_shift_id
     WHERE canonical.workbook_reservation_id={WORKBOOK_BOOKING_ID_SQL}
       AND canonical.source_user_id=r.source_user_id
-      AND real.source_shift_id NOT LIKE 'excel-shift:%' AND real.canceled_at IS NULL
+      AND real.source_shift_id NOT LIKE 'excel-shift:%'
     UNION ALL
     SELECT 1 FROM shift_reservations canonical
     JOIN shifts real ON real.source_shift_id=canonical.source_shift_id
     WHERE canonical.source_reservation_id={WORKBOOK_BOOKING_ID_SQL}
       AND canonical.source_user_id=r.source_user_id
-      AND real.source_shift_id NOT LIKE 'excel-shift:%' AND real.canceled_at IS NULL
+      AND real.source_shift_id NOT LIKE 'excel-shift:%'
     UNION ALL
     SELECT 1 FROM shifts real
     CROSS JOIN shift_reservations canonical ON canonical.source_shift_id=real.source_shift_id
     WHERE real.shift_core_key=s.shift_core_key AND canonical.source_user_id=r.source_user_id
-      AND real.source_shift_id NOT LIKE 'excel-shift:%' AND real.canceled_at IS NULL
+      AND real.source_shift_id NOT LIKE 'excel-shift:%'
       AND {UNIQUE_REAL_SHIFT_SQL.format(shift="real")}
 )) AND (r.workbook_reservation_id IS NOT NULL OR NOT EXISTS (
     SELECT 1 FROM shift_reservations verified
@@ -130,23 +130,23 @@ REPORT_BOOKING_SQL = f"""(r.source_shift_id NOT LIKE 'excel-shift:%' OR NOT EXIS
 ATTENDANCE_JOIN_SQL = f"""LEFT JOIN attendance_events a ON a.id=COALESCE(
     (SELECT ae.id FROM attendance_events ae
         WHERE ae.source_shift_id=r.source_shift_id AND ae.source_user_id=r.source_user_id),
-    (SELECT MIN(ae.id) FROM shifts legacy JOIN attendance_events ae ON ae.source_shift_id=legacy.source_shift_id
+    (SELECT MIN(ae.id) FROM reportable_shifts legacy JOIN attendance_events ae ON ae.source_shift_id=legacy.source_shift_id
         JOIN shift_reservations legacy_booking ON legacy_booking.source_shift_id=legacy.source_shift_id
           AND legacy_booking.source_user_id=ae.source_user_id AND report_booking_kind(legacy_booking.status)='booked'
         WHERE s.source_shift_id NOT LIKE 'excel-shift:%' AND legacy.source_shift_id LIKE 'excel-shift:%'
-          AND legacy.canceled_at IS NULL AND legacy.shift_core_key=s.shift_core_key
+          AND legacy.shift_core_key=s.shift_core_key
           AND ae.source_user_id=r.source_user_id AND {UNIQUE_REAL_SHIFT_SQL.format(shift="s")}
         HAVING COUNT(*)=1),
     (SELECT MIN(ae.id) FROM attendance_events ae
         WHERE ae.shift_key=s.shift_key AND ae.source_user_id=r.source_user_id
           AND ae.source_shift_id IS NULL
           AND NOT EXISTS (SELECT 1 FROM shifts other WHERE other.shift_key=s.shift_key
-              AND other.source_shift_id<>s.source_shift_id AND other.canceled_at IS NULL)
+              AND other.source_shift_id<>s.source_shift_id)
         HAVING COUNT(*)=1),
     (SELECT MIN(ae.id) FROM attendance_events ae
         WHERE ae.shift_core_key=s.shift_core_key AND ae.source_user_id=r.source_user_id
           AND ae.source_shift_id IS NULL
           AND NOT EXISTS (SELECT 1 FROM shifts other WHERE other.shift_core_key=s.shift_core_key
-              AND other.source_shift_id<>s.source_shift_id AND other.canceled_at IS NULL)
+              AND other.source_shift_id<>s.source_shift_id)
         HAVING COUNT(*)=1)
 )"""

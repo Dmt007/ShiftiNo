@@ -4,6 +4,7 @@ from unittest import TestCase
 
 from openpyxl import Workbook
 
+from shiftino_platform.admin import dashboard, people_performance_rows, shift_performance_rows
 from shiftino_platform.db import Database
 from shiftino_platform.panel_sync import PanelSync
 from tools.import_shift_export import import_shift_export
@@ -74,3 +75,26 @@ class ShiftExportImportTests(TestCase):
         self.assertEqual(self.db.scalar("SELECT total_capacity FROM shifts"), 20)
         self.assertEqual(self.db.scalar("SELECT shift_key FROM attendance_events"),
                          self.db.scalar("SELECT shift_key FROM shifts"))
+
+    def test_live_cancellation_excludes_older_workbook_and_reimport(self):
+        workbook = self.make_workbook(("Morning", "booking-1", "EMP1", "Mehrabad", 34))
+        import_shift_export(workbook, self.db)
+        self.assertEqual(dashboard(self.db)["metrics"]["present"], 1)
+        self.add_shift("live", "Mehrabad", None)
+        with self.db.transaction() as conn:
+            conn.execute("""UPDATE shifts SET (shift_key,shift_core_key)=
+                (SELECT shift_key,shift_core_key FROM shifts WHERE source_shift_id LIKE 'excel-shift:%'),
+                canceled_at='2026-11-10',is_active=1,booked_count=7 WHERE source_shift_id='live'""")
+        self.assertEqual(shift_performance_rows(self.db), [])
+        totals = dashboard(self.db)["metrics"]
+        self.assertEqual([totals[k] for k in ("total", "reserved", "open", "present", "absent")], [0]*5)
+        self.assertEqual(people_performance_rows(self.db, self.start[:10], self.start[:10]), [])
+        stats = import_shift_export(workbook, self.db)["stats"]
+        self.assertEqual((stats["canceled_shift_rows"], stats["reservations"], stats["present"]), (1, 0, 0))
+        self.add_shift("replacement", "Mehrabad", None)
+        with self.db.transaction() as conn:
+            conn.execute("""UPDATE shifts SET (shift_key,shift_core_key)=
+                (SELECT shift_key,shift_core_key FROM shifts WHERE source_shift_id='live')
+                WHERE source_shift_id='replacement'""")
+        row, = shift_performance_rows(self.db)
+        self.assertEqual((row["shift_count"], row["total_capacity"], row["present_count"]), (1, 25, 0))

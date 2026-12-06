@@ -53,7 +53,7 @@ dashboard.freezePanes.freezeRows(detailStart);
 
 const raw = wb.worksheets.add("Panel Raw");
 const rawHeader = [["Shift link", "Task", "Title", "Start", "End", "Total capacity", "Booked", "Remaining capacity", "Status", "Canceled", "Shift ID", "Exact URL"]];
-const rawRows = data.raw.map((x, i) => [null, x.task, x.title, x.start, x.end, x.capacity, x.booked, Math.max(0, (x.capacity || 0) - (x.booked || 0)), x.active ? "Active" : "Inactive", x.canceled || "", x.id, `${baseUrl}${x.id}`]);
+const rawRows = data.raw.map((x, i) => [null, x.task, x.title, x.start, x.end, x.capacity, x.booked, x.canceled ? null : Math.max(0, (x.capacity || 0) - (x.booked || 0)), x.canceled ? "Canceled" : x.active ? "Active" : "Inactive", x.canceled || "", x.id, `${baseUrl}${x.id}`]);
 raw.getRange(`A1:L${rawRows.length + 1}`).values = rawHeader.concat(rawRows);
 raw.getRange(`A2:A${rawRows.length + 1}`).formulas = data.raw.map((x, i) => [`=HYPERLINK("${baseUrl}${x.id}","${x.id}")`]);
 raw.getRange("A1:L1").format = {fill: "#1F4E78", font: {bold: true, color: "#FFFFFF"}, horizontalAlignment: "center"};
@@ -75,7 +75,7 @@ summary.freezePanes.freezeRows(1);
 for (const [col, width] of [["A:A", 14], ["B:B", 22], ["C:D", 12], ["E:G", 16], ["H:I", 14], ["J:J", 64]]) summary.getRange(col).format.columnWidth = width;
 
 const links = wb.worksheets.add("Shift Links");
-const linkRows = data.raw.map(x => [null, x.id, x.task, x.title, x.start, x.active ? "Active" : "Inactive", x.capacity, x.booked, Math.max(0, (x.capacity || 0) - (x.booked || 0)), `${baseUrl}${x.id}`]);
+const linkRows = data.raw.map(x => [null, x.id, x.task, x.title, x.start, x.canceled ? "Canceled" : x.active ? "Active" : "Inactive", x.capacity, x.booked, x.canceled ? null : Math.max(0, (x.capacity || 0) - (x.booked || 0)), `${baseUrl}${x.id}`]);
 links.getRange(`A1:J${linkRows.length + 1}`).values = [["Open shift", "Shift ID", "Task", "Title", "Start", "Status", "Capacity", "Booked", "Open", "Exact URL"]].concat(linkRows);
 links.getRange(`A2:A${linkRows.length + 1}`).formulas = data.raw.map(x => [`=HYPERLINK("${baseUrl}${x.id}","Open shift")`]);
 links.getRange("A1:J1").format = {fill: "#70AD47", font: {bold: true, color: "#FFFFFF"}, horizontalAlignment: "center"};

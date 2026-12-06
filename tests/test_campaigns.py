@@ -85,6 +85,16 @@ class CampaignTests(TestCase):
         ada = campaigns.participants(self.db, campaign)[0]
         self.assertEqual((ada["status"], ada["bonus_eligible"]), ("Reservations below target", True))
 
+    def test_live_cancellation_excludes_workbook_copies_from_reward(self):
+        campaign_id = campaigns.create(self.db, self.fields)
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE shifts SET canceled_at='2026-11-21' WHERE source_shift_id IN ('s1','s2')")
+        campaign, = campaigns.index(self.db, date(2026, 11, 24))
+        ada = next(row for row in campaigns.participants(self.db, campaign) if row["name"] == "Ada")
+        self.assertEqual((ada["bookings"], ada["attended_shifts"], ada["reward_tomans"]), (0, 1, 0))
+        counts = campaigns.summaries(self.db, [campaign_id])[campaign_id]
+        self.assertEqual((counts["reached"], counts["reached_attendance"], counts["all_attendees"]), (0, 0, 1))
+
     def test_create_and_download_attendance_eligible_only(self):
         with self.db.transaction() as conn:
             conn.execute("""INSERT INTO shift_reservations

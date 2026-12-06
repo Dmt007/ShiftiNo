@@ -1,10 +1,13 @@
 import {FileBlob, SpreadsheetFile} from "@oai/artifact-tool";
-const input = "C:/ShiftiNo/bulk-message-black_friday_bonus-template.xlsx";
-const output = "C:/ShiftiNo/bulk-message-black_friday_bonus-filled.xlsx";
+import {smsTestContact} from "./sms_test_contact.mjs";
+const input = process.argv[2] || "C:/ShiftiNo/bulk-message-black_friday_bonus-template.xlsx";
+const output = process.argv[3] || "C:/ShiftiNo/bulk-message-black_friday_bonus-filled.xlsx";
 const wb = await SpreadsheetFile.importXlsx(await FileBlob.load(input));
 const ws = wb.worksheets.getItem("Worksheet");
-ws.getRange("A2:H1000").clear({applyTo:"contents"});
-ws.getRange("A2:H2").values = [["", 3.6, "۸", "۱۴", 4, "پنجشنبه ۵ آذر", "17:00", "20:00"]];
+const used = ws.getUsedRange();
+ws.getRange(`A2:H${Math.max(2, used.rowIndex + used.rowCount)}`).clear({applyTo:"contents"});
+ws.getRange("A2:H2").values = [[smsTestContact.mobile, 3.6, "۸", "۱۴", 4, "پنجشنبه ۵ آذر", "17:00", "20:00"]];
+ws.getRange("A2").setNumberFormat("@");
 ws.getRange("A1:H1").format = {font:{bold:true}, horizontalAlignment:"center", verticalAlignment:"center"};
 ws.getRange("A2:H2").format = {horizontalAlignment:"center", verticalAlignment:"center"};
 ws.getRange("B2").setNumberFormat("0.0");
