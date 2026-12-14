@@ -821,7 +821,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= MAX_WORKBOOK_SIZE:
-                    return self.send_json({"error": "Choose a nonempty .xlsx workbook up to 32 MB."}, 413)
+                    return self.send_json({"error": "Choose a nonempty .xlsx or .xlsm workbook up to 32 MB."}, 413)
                 self.connection.settimeout(30)
                 raw = self.rfile.read(length)
                 if len(raw) != length:

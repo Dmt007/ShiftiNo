@@ -25,10 +25,12 @@ TEMPLATE = Path(__file__).resolve().parents[1] / "shifts-template (3).xlsx"
 HEADERS = ("Date", "Department", "Performance", "Gender", "S1 attendance", "S1 capacity", "S1 start", "S1 end",
            "S2 attendance", "S2 capacity", "S2 start", "S2 end", "Location")
 HEADER_ALIASES = {"s1t start": "s1 start", "s2t start": "s2 start"}
+MONTH_ABBREVIATIONS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 GENDERS = {"all": "همه", "male": "ویژه آقایان", "female": "ویژه بانوان"}
 XML = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 SHEET = "xl/worksheets/sheet1.xml"
 PERIOD_NAMES = {"AM": "Morning", "PM": "Night"}
+HOURLY_RATES_TOMANS = {"AM": 114_000, "PM": 136_800}
 DEFAULT_PREPAYMENT_TOMANS = 100_000
 GROUP_ALIASES = {"aftersales": "RTS", "rts": "RTS"}
 GROUP_TITLE_CODES = {
@@ -44,7 +46,18 @@ GROUP_TITLE_CODES = {
 RESERVED_TITLE_CODES = frozenset(GROUP_TITLE_CODES.values())
 
 
-def _plan_date(value: object) -> date:
+def _sheet_date_anchors(sheet, first_row: int, date_column: int) -> set[date]:
+    month_name, _, year = sheet.title.strip().casefold().partition(" ")
+    if month_name not in MONTH_ABBREVIATIONS or not re.fullmatch(r"[0-9]{4}", year.strip()):
+        return set()
+    month = MONTH_ABBREVIATIONS.index(month_name) + 1
+    year_number = int(year)
+    values = sheet.iter_rows(min_row=first_row, min_col=date_column, max_col=date_column, values_only=True)
+    return {value.date() if isinstance(value, datetime) else value for (value,) in values
+            if isinstance(value, date) and (value.year, value.month) == (year_number, month)}
+
+
+def _plan_date(value: object, sheet_dates: set[date]) -> date:
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):
@@ -53,6 +66,12 @@ def _plan_date(value: object) -> date:
     month_first = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", text)
     if month_first:
         month, day, year = map(int, month_first.groups())
+        if month > 12:
+            # Copies of this plan can use the original Excel date's day as the middle field.
+            for anchor in sheet_dates:
+                if anchor.year == year and day in (anchor.day, anchor.month):
+                    return date(year, anchor.month, month)
+            raise ValueError(f"Invalid month in Date {text!r}. Use an Excel date or YYYY-MM-DD.")
         return date(year, month, day)
     match = re.fullmatch(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", text)
     if not match:
@@ -83,8 +102,8 @@ def _slot_value(value: object) -> object:
     return value
 
 
-def _add_row(totals: dict, daily: dict, row: dict) -> None:
-    day = _plan_date(row["Date"])
+def _add_row(totals: dict, daily: dict, row: dict, sheet_dates: set[date]) -> None:
+    day = _plan_date(row["Date"], sheet_dates)
     site = next((name for name, label in SITE_LABELS.items() if label == row["Location"]), row["Location"])
     for slot, period in (("S1", "AM"), ("S2", "PM")):
         capacity, attendance, start, end = (
@@ -135,7 +154,8 @@ def _read_plan(payload: bytes) -> tuple[dict, list[dict]]:
         with closing(load_workbook(BytesIO(payload), read_only=True, data_only=True)) as book:
             for sheet in book.worksheets:
                 rows = enumerate(sheet.values, 1)
-                header = next((values for _, values in rows if any(v is not None for v in values)), ())
+                header_row, header = next(((number, values) for number, values in rows
+                                           if any(v is not None for v in values)), (0, ()))
                 names = [normalize_key_value(v) for v in header]
                 names = [HEADER_ALIASES.get(name, name) for name in names]
                 columns = [name for name in HEADERS if name != "Gender" or "gender" in names]
@@ -148,17 +168,18 @@ def _read_plan(payload: bytes) -> tuple[dict, list[dict]]:
                     raise ValueError(f"{sheet.title}: duplicate plan column.")
                 found_sheet = True
                 indices = [names.index(name.lower()) for name in columns]
+                sheet_dates = _sheet_date_anchors(sheet, header_row + 1, names.index("date") + 1)
                 for number, values in rows:
                     cells = [values[i] if i < len(values) else None for i in indices]
                     if all(v in (None, "") for v in cells):
                         continue
                     has_rows = True
                     try:
-                        _add_row(totals, daily, dict(zip(columns, cells)))
+                        _add_row(totals, daily, dict(zip(columns, cells)), sheet_dates)
                     except (ValueError, OverflowError) as exc:
                         raise ValueError(f"{sheet.title}, row {number}: {exc}") from exc
     except (BadZipFile, KeyError, OSError, InvalidFileException, ParseError, etree.XMLSyntaxError) as exc:
-        raise ValueError("Choose a readable .xlsx plan workbook.") from exc
+        raise ValueError("Choose a readable .xlsx or .xlsm plan workbook.") from exc
     if not found_sheet:
         raise ValueError("Expected plan columns: " + ", ".join(HEADERS) + ".")
     if not has_rows:
@@ -167,16 +188,16 @@ def _read_plan(payload: bytes) -> tuple[dict, list[dict]]:
                     for key, values in daily.items()]
 
 
-# Task name, title, gender and base price for each supported shift.
+# Task name, title and default gender for each supported shift.
 PROFILES = {
-    ("FC", "Mehrabad", "AM"): ("Fulfillment Center (FC)", "اف سی صبح", "همه", 1368000),
-    ("FC", "Mehrabad", "PM"): ("Fulfillment Center (FC)", "اف سی شب", "همه", 1641600),
-    ("Dispatch", "Mehrabad", "AM"): ("Dispatch", "دیسپچ مرکز مهرآباد صبح", "ویژه آقایان", 1368000),
-    ("Dispatch", "Mehrabad", "PM"): ("Dispatch", "دیسپچ مرکز مهرآباد شب", "ویژه آقایان", 1641600),
-    ("Dispatch", "Zarand", "AM"): ("Dispatch", "دیسپچ مرکز زرند صبح", "ویژه آقایان", 1368000),
-    ("Dispatch", "Zarand", "PM"): ("Dispatch", "دیسپچ مرکز زرند شب", "ویژه آقایان", 1641600),
-    ("HUB", "Mehrabad", "AM"): ("HUB", "هاب صبح", "ویژه آقایان", 1368000),
-    ("RTS", "Mehrabad", "AM"): ("RTS", "آر تی اس صبح", "همه", 1140000),
+    ("FC", "Mehrabad", "AM"): ("Fulfillment Center (FC)", "اف سی صبح", "همه"),
+    ("FC", "Mehrabad", "PM"): ("Fulfillment Center (FC)", "اف سی شب", "همه"),
+    ("Dispatch", "Mehrabad", "AM"): ("Dispatch", "دیسپچ مرکز مهرآباد صبح", "ویژه آقایان"),
+    ("Dispatch", "Mehrabad", "PM"): ("Dispatch", "دیسپچ مرکز مهرآباد شب", "ویژه آقایان"),
+    ("Dispatch", "Zarand", "AM"): ("Dispatch", "دیسپچ مرکز زرند صبح", "ویژه آقایان"),
+    ("Dispatch", "Zarand", "PM"): ("Dispatch", "دیسپچ مرکز زرند شب", "ویژه آقایان"),
+    ("HUB", "Mehrabad", "AM"): ("HUB", "هاب صبح", "ویژه آقایان"),
+    ("RTS", "Mehrabad", "AM"): ("RTS", "آر تی اس صبح", "همه"),
 }
 SITE_LABELS = {"Mehrabad": "مرکز پردازش", "Zarand": "مرکز لجستیک"}
 
@@ -184,7 +205,7 @@ SITE_LABELS = {"Mehrabad": "مرکز پردازش", "Zarand": "مرکز لجست
 def _shift_rows(totals: dict, addresses: dict, deposit: int) -> dict[str, list]:
     result = {"AM": [], "PM": []}
     for (period, day, dep, site, start, end, groups, gender), capacity in sorted(totals.items()):
-        task, title, default_gender, price = PROFILES[dep, site, period]
+        task, title, default_gender = PROFILES[dep, site, period]
         if groups:
             # The Shiftino importer identifies a shift by task, title and start time.
             codes = []
@@ -196,6 +217,9 @@ def _shift_rows(totals: dict, addresses: dict, deposit: int) -> dict[str, list]:
         if gender != default_gender:
             title += " · " + gender
         end_day = day + timedelta(days=int(end <= start))
+        duration = datetime.combine(end_day, end) - datetime.combine(day, start)
+        # Round the prorated price to the nearest whole toman, with halves rounded up.
+        price = (HOURLY_RATES_TOMANS[period] * duration.seconds + 1800) // 3600
         location = SITE_LABELS[site]
         result[period].append((
             task, title, gender, f"{JalaliDate(day):%Y/%m/%d} {start:%H:%M:%S}",

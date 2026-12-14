@@ -112,9 +112,9 @@ def shift_opening() -> str:
 <section class="plan-stage" aria-labelledby="opening-heading">
 <h2 id="opening-heading">Generate shifts</h2><p class="stage-note">Save daily targets and generate Morning and Night workbooks from your plan.</p>
 <form id="opening-form" action="/api/shift-opening" method="post" class="stage-form">
-<label class="file-drop"><input type="file" name="plan" accept=".xlsx" required aria-label="Capacity plan (.xlsx)">
+<label class="file-drop"><input type="file" name="plan" accept=".xlsx,.xlsm" required aria-label="Capacity plan (.xlsx or .xlsm)">
 <span class="sheet-symbol" aria-hidden="true"></span><span class="file-copy"><strong id="plan-file-name">Choose a workbook</strong>
-<span id="plan-file-detail">or drop your .xlsx file here</span></span></label>
+<span id="plan-file-detail">or drop your .xlsx or .xlsm file here</span></span></label>
 <label class="stage-field">Prepayment for all shifts<span class="amount-field"><input name="deposit"
 value="{DEFAULT_PREPAYMENT_TOMANS:,}" inputmode="numeric" data-grouped-amount required
  aria-label="Prepayment for all shifts in tomans"><span>tomans</span></span></label>
@@ -229,7 +229,7 @@ const dropArea = workbookInput.closest('.file-drop');
 workbookInput.addEventListener('change', () => {
     const file = workbookInput.files[0];
     document.querySelector('#plan-file-name').textContent = file?.name || 'Choose a workbook';
-    document.querySelector('#plan-file-detail').textContent = file ? 'Choose a different workbook' : 'or drop your .xlsx file here';
+    document.querySelector('#plan-file-detail').textContent = file ? 'Choose a different workbook' : 'or drop your .xlsx or .xlsm file here';
     document.querySelector('#opening-status').textContent = '';
 });
 dropArea.addEventListener('dragover', event => {event.preventDefault(); dropArea.classList.add('is-over')});
@@ -238,10 +238,10 @@ dropArea.addEventListener('drop', event => {
     event.preventDefault();
     dropArea.classList.remove('is-over');
     const files = event.dataTransfer.files;
-    if (files.length !== 1 || !files[0].name.toLowerCase().endsWith('.xlsx')) {
+    if (files.length !== 1 || !/\\.xls[xm]$/i.test(files[0].name)) {
         const status = document.querySelector('#opening-status');
         status.dataset.state = 'error';
-        status.textContent = 'Choose one .xlsx workbook.';
+        status.textContent = 'Choose one .xlsx or .xlsm workbook.';
         return;
     }
     workbookInput.files = files;
@@ -466,7 +466,7 @@ openingForm.addEventListener('submit', async event => {
         const urlWithDeposit = new URL(form.action);
         urlWithDeposit.searchParams.set('deposit', form.elements.deposit.value);
         const response = await fetch(urlWithDeposit, {method: 'POST', body: file,
-            headers: {'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}});
+            headers: {'Content-Type': file.type || 'application/octet-stream'}});
         if (!response.ok) throw Error((await response.json()).error || 'Could not prepare the files.');
         const url = URL.createObjectURL(await response.blob());
         const link = document.createElement('a');

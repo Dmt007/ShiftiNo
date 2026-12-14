@@ -22,10 +22,10 @@ HEADERS = ("Performance", "Location", "Date", "Department", "S1 capacity", "S1 a
            "S1 end", "S2 capacity", "S2 attendance", "S2t start", "S2 end")
 
 
-def plan_bytes(*rows, headers=HEADERS):
+def plan_bytes(*rows, headers=HEADERS, sheet_name="Plan"):
     with closing(Workbook()) as book:
         book.active.title = "Summary"
-        sheet = book.create_sheet("Plan")
+        sheet = book.create_sheet(sheet_name)
         for row in (headers, *rows):
             sheet.append(row)
         stream = io.BytesIO()
@@ -36,6 +36,23 @@ def plan_bytes(*rows, headers=HEADERS):
 class CapacityOpeningTests(TestCase):
     real_headers = ("Date", "Department", "Performance", "Gender", "S1 attendance", "S1 capacity",
                     "S1 start", "S1 end", "S2 attendance", "S2 capacity", "S2 start", "S2 end", "Location")
+
+    def test_monthly_plan_resolves_text_dates_using_excel_dates_on_the_same_sheet(self):
+        def row(work_date):
+            return ("NewJoiner", "M", work_date, "FC", 1, 1, "07:00", "17:00")
+
+        body = plan_bytes(row("13/6/2026"), row("14/12/2026"), row(date(2026, 12, 6)),
+                          row("12/15/2026"), sheet_name="Dec 2026")
+        with ZipFile(io.BytesIO(opening_files(body, 0))) as files, closing(load_workbook(
+                io.BytesIO(files.read("shift-opening-Morning.xlsx")), read_only=True)) as book:
+            self.assertEqual([r[3] for r in list(book.active.values)[1:]], [
+                "1405/09/15 07:00:00", "1405/09/22 07:00:00", "1405/09/23 07:00:00", "1405/09/24 07:00:00",
+            ])
+
+        for text, anchor in (("13/6/2026", date(2026, 6, 13)), ("13/7/2026", date(2026, 12, 6)),
+                             ("13/6/2025", date(2026, 12, 6))):
+            with self.subTest(text=text, anchor=anchor), self.assertRaisesRegex(ValueError, "row 2.*Invalid month"):
+                opening_files(plan_bytes(row(text), row(anchor), sheet_name="Dec 2026"), 0)
 
     def test_real_plan_totals_and_night_rollover(self):
         sample = plan_bytes(
@@ -97,6 +114,7 @@ class CapacityOpeningTests(TestCase):
                     self.assertTrue(all(row[9] == 75000 and row[6] for row in rows))
                     if "Morning" in name:
                         self.assertEqual([r[7] for r in rows], [7, 6, 3])
+                        self.assertEqual([r[8] for r in rows], [1_168_500, 1_168_500, 1_140_000])
                         self.assertEqual(rows[1][11], "FCNewJoiner")
                         self.assertTrue(rows[1][1].endswith(" (FCNJ)"))
                         self.assertEqual(rows[1][3:5], ("1405/09/01 07:45:00", "1405/09/01 18:00:00"))
@@ -106,6 +124,7 @@ class CapacityOpeningTests(TestCase):
                     else:
                         self.assertEqual(len(rows), 2)
                         self.assertEqual(rows[0][3:5], ("1405/09/01 22:15:00", "1405/09/02 06:30:00"))
+                        self.assertEqual(rows[0][8], 1_128_600)
                         self.assertEqual(rows[1][3:6], ("1405/09/30 19:00:00", "1405/10/01 07:00:00", "مرکز لجستیک"))
                         self.assertEqual(rows[1][7:10], (11, 1641600, 75000))
                         self.assertEqual(rows[1][11], "DispatchNewJoiner|NewJoiner")
@@ -156,12 +175,16 @@ class CapacityOpeningTests(TestCase):
                     with urlopen(base + "/plans") as page:
                         self.assertNotIn(b'name="deposit"', page.read())
                     with urlopen(base + "/shift-opening") as page:
-                        deposit, = etree.HTML(page.read()).xpath('//input[@name="deposit"]')
+                        document = etree.HTML(page.read())
+                        deposit, = document.xpath('//input[@name="deposit"]')
                         self.assertEqual(deposit.get("value"), "100,000")
+                        self.assertEqual(document.xpath('//input[@name="plan"]/@accept'), [".xlsx,.xlsm"])
                     night = (*row[:4], 0, 0, None, None, 2, 1, "19:00", "07:00")
                     second = ("Experienced", *row[1:])
+                    short_day = (*row[:6], "08:00", "18:00")
+                    short_night = (*night[:-2], "20:00", "06:00")
                     with patch("shiftino_platform.shift_activation.now", return_value="2026-12-01T22:00:00+00:00"), urlopen(
-                            Request(url, data=plan_bytes(row, second, night))) as result:
+                            Request(url, data=plan_bytes(row, second, night, short_day, short_night))) as result:
                         self.assertEqual(result.headers.get_content_type(), "application/zip")
                         batch = result.headers["X-Opening-Batch"]
                         with ZipFile(io.BytesIO(result.read())) as archive:
@@ -169,10 +192,14 @@ class CapacityOpeningTests(TestCase):
                             original = archive.read("shift-opening-Morning.xlsx")
                             for name in archive.namelist():
                                 with closing(load_workbook(io.BytesIO(archive.read(name)), read_only=True)) as book:
-                                    self.assertTrue(all(r[9] == 100_000 for r in list(book.active.values)[1:]))
+                                    rows = list(book.active.values)[1:]
+                                    expected = ([1_368_000, 1_368_000, 1_140_000] if "Morning" in name
+                                                else [1_641_600, 1_368_000])
+                                    self.assertEqual([r[8] for r in rows], expected)
+                                    self.assertTrue(all(r[9] == 100_000 for r in rows))
                     plans = db.rows("SELECT capacity_plan_value,attendance_plan_value FROM plans ORDER BY shift_code")
                     self.assertEqual([(r["capacity_plan_value"], r["attendance_plan_value"]) for r in plans],
-                                     [(18, 16), (2, 1)])
+                                     [(27, 24), (4, 2)])
                     with urlopen(url + "/batches") as response:
                         morning, night = json.load(response)["batches"]
                         self.assertEqual(morning["name"], f"1405/09/11 · Morning · #{batch}")
@@ -217,6 +244,7 @@ class CapacityOpeningTests(TestCase):
                         ("?deposit=1", plan_bytes((*row[:4], -1, *row[5:])), "row 2"),
                         ("?deposit=1", plan_bytes((*row[:6], "bad", "19:00")), "S1"),
                         ("?deposit=1", plan_bytes((*row[:2], "1405/12/31", *row[3:])), "row 2"),
+                        ("?deposit=1", plan_bytes((*row[:2], "13/6/2026", *row[3:])), "Invalid month in Date"),
                     ]:
                         with self.assertRaises(HTTPError) as error:
                             urlopen(Request(url + query, data=body))
