@@ -27,6 +27,7 @@ def sync_page(date_from: str, date_to: str) -> str:
 <p id="update-error" role="alert" hidden></p>
 </form></section>
 <section class="panel surface" aria-labelledby="run-heading"><h2 id="run-heading">Update status</h2>
+<div id="app-notification" class="app-notification" role="status" aria-live="polite" hidden></div>
 <p id="run-summary" role="status">Looking for the latest update…</p>
 <ul id="run-steps"></ul>
 <div class="run-links"><a href="/shift-performance">View shift report</a><a href="/sync-runs">Sync history</a></div>
@@ -51,6 +52,7 @@ SYNC_STYLE = """
 .workbook p{margin-top:6px}
 #update-error{color:var(--bad);font-size:13px;margin:10px 0 0}
 #run-summary{min-height:1.45em}#run-steps{list-style:none;margin:12px 0 0;padding:0}
+.notification-test{display:flex;align-items:center;gap:10px;margin:12px 0 2px}.notification-test button{padding:7px 10px;font-size:12px}.notification-test span{color:var(--muted);font-size:12px}.app-notification{margin:0 0 12px;padding:10px 12px;border:1px solid var(--accent-border);border-radius:8px;background:var(--accent-tint);color:var(--ink);font-size:13px;font-weight:650}.app-notification[hidden]{display:none}
 #run-steps li{padding:10px 0;border-top:1px solid var(--line);font-size:13px}
 .step-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
 .step-detail{margin:4px 0 0;color:var(--muted);overflow-wrap:anywhere}
@@ -68,6 +70,9 @@ const submit = document.querySelector('#start-update');
 const formError = document.querySelector('#update-error');
 const runSummary = document.querySelector('#run-summary');
 const steps = document.querySelector('#run-steps');
+const testNotification = document.querySelector('#test-notification');
+const notificationTestStatus = document.querySelector('#notification-test-status');
+const appNotification = document.querySelector('#app-notification');
 const connection = document.querySelector('#connection-status');
 const check = document.querySelector('#check-connection');
 const openShiftino = document.querySelector('#open-shiftino');
@@ -77,6 +82,43 @@ const labels = {running: 'Running', succeeded: 'Updated', partial: 'Updated with
 let statusTimer;
 let pollVersion = 0;
 let alertedRunId = null;
+let appNotificationTimer;
+
+function showAppNotification(title, message) {
+    appNotification.textContent = `${title} ? ${message}`;
+    appNotification.hidden = false;
+    clearTimeout(appNotificationTimer);
+    appNotificationTimer = setTimeout(() => { appNotification.hidden = true; }, 12000);
+}
+
+async function sendBrowserAlert(title, message) {
+    let shown = false;
+    try {
+        if ('Notification' in window) {
+            if (Notification.permission === 'default') await Notification.requestPermission();
+            if (Notification.permission === 'granted') {
+                new Notification(title, {body: message});
+                shown = true;
+            }
+        }
+    } catch {}
+    try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass) {
+            const context = new AudioContextClass();
+            const oscillator = context.createOscillator();
+            const gain = context.createGain();
+            oscillator.frequency.value = 880;
+            gain.gain.setValueAtTime(0.12, context.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.45);
+            oscillator.connect(gain).connect(context.destination);
+            oscillator.start();
+            oscillator.stop(context.currentTime + 0.45);
+            oscillator.addEventListener('ended', () => context.close?.(), {once: true});
+        }
+    } catch {}
+    return shown;
+}
 
 function alertWarningCheck(run) {
     const check = run?.warning_check;
@@ -87,25 +129,8 @@ function alertWarningCheck(run) {
     if (check.new_recipient_count) parts.push(`${check.new_recipient_count} new warning recipient${check.new_recipient_count === 1 ? '' : 's'} are available`);
     if (check.tomorrow_open_shift_count) parts.push(`${check.tomorrow_open_shift_count} shift${check.tomorrow_open_shift_count === 1 ? '' : 's'} tomorrow have ${check.tomorrow_open_slot_count} open slot${check.tomorrow_open_slot_count === 1 ? '' : 's'}`);
     const message = parts.join('. ');
-    try {
-        if ('Notification' in window) {
-            if (Notification.permission === 'granted') new Notification('Shiftino warning review', {body: message});
-            else if (Notification.permission === 'default') Notification.requestPermission().then(permission => {
-                if (permission === 'granted') new Notification('Shiftino warning review', {body: message});
-            });
-        }
-    } catch {}
-    try {
-        const context = new AudioContext();
-        const oscillator = context.createOscillator();
-        const gain = context.createGain();
-        oscillator.frequency.value = 880;
-        gain.gain.setValueAtTime(0.12, context.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.45);
-        oscillator.connect(gain).connect(context.destination);
-        oscillator.start();
-        oscillator.stop(context.currentTime + 0.45);
-    } catch {}
+    showAppNotification('Shiftino warning review', message);
+    sendBrowserAlert('Shiftino warning review', message);
 }
 
 function setError(message) {
@@ -247,6 +272,16 @@ openShiftino.addEventListener('click', async () => {
     }
 });
 check.addEventListener('click', checkConnection);
+testNotification.addEventListener('click', async () => {
+    testNotification.disabled = true;
+    notificationTestStatus.textContent = 'Sending test notification?';
+    showAppNotification('Shiftino test notification', 'Browser notifications and sound are working.');
+    const shown = await sendBrowserAlert('Shiftino test notification', 'Browser notifications and sound are working.');
+    notificationTestStatus.textContent = shown
+        ? 'Sent. Check the browser notification and sound.'
+        : 'Sound played. Allow browser notifications if you want the popup too.';
+    testNotification.disabled = false;
+});
 checkConnection();
 poll();
 """

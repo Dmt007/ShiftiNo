@@ -8,7 +8,7 @@ import threading
 import time
 from collections import Counter
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from hmac import compare_digest
 from openpyxl import Workbook
 from openpyxl.styles import Alignment
@@ -114,7 +114,7 @@ def shift_attendance_counts(db: Database, where: str = "1", args=()) -> dict[str
     return {row.pop("source_shift_id"): row for row in rows}
 
 
-def dashboard(db: Database) -> dict:
+def dashboard(db: Database, *, grain="week", metric="reserve_per_agent") -> dict:
     metrics = dict(db.rows("SELECT COUNT(*) total, COALESCE(SUM(booked_count),0) reserved, COALESCE(SUM(CASE WHEN is_active=1 THEN MAX(0,total_capacity-booked_count) ELSE 0 END),0) open FROM reportable_shifts")[0])
     metrics.update(dict(db.rows("SELECT SUM(CASE WHEN is_active=1 THEN 1 ELSE 0 END) active_shifts, SUM(CASE WHEN booked_count>total_capacity THEN 1 ELSE 0 END) over_capacity FROM reportable_shifts")[0]))
     attendance_by_shift = shift_attendance_counts(db)
@@ -144,44 +144,87 @@ def dashboard(db: Database) -> dict:
     metrics["attendance_rate"] = round(100 * present / planned, 1) if planned else None
     latest = sorted(grouped.values(), key=lambda row: row["work_date"], reverse=True)[:18]
     issues = db.rows("SELECT severity,rule_code,entity_type,entity_key,created_at FROM data_quality_issues WHERE resolved_at IS NULL ORDER BY id DESC LIMIT 10")
-    metrics["operator_kpis"] = operator_kpis(db)
+    metrics["operator_kpis"] = operator_kpis(db, grain=grain)
+    metrics["operator_kpis"]["trend_metric"] = metric if metric in {"wau", "mau", "reserve_per_agent", "sah", "sah_per_agent", "ala", "churn_rate", "top_10_share"} else "reserve_per_agent"
     return {"metrics": metrics, "runs": runs, "latest": latest, "issues": issues}
 
 
-def operator_kpis(db: Database, *, today=None) -> dict:
+def operator_kpis(db: Database, *, today=None, grain="week") -> dict:
     today = today or datetime.now(TEHRAN).date()
+    grain = grain if grain in {"day", "week", "month"} else "week"
     rows = db.rows(f"""SELECT r.source_user_id, u.is_active, date(s.start_at) work_date,
         (julianday(s.end_at)-julianday(s.start_at))*24.0 hours
         FROM reportable_shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
         JOIN users u ON u.source_user_id=r.source_user_id
         WHERE {BOOKING_KIND_SQL}='booked'""")
+
+    def add_period(start: date, amount: int) -> date:
+        if grain == "day":
+            return start + timedelta(days=amount)
+        if grain == "week":
+            return start + timedelta(days=7 * amount)
+        month = start.month - 1 + amount
+        year, month = start.year + month // 12, month % 12 + 1
+        import calendar
+        return date(year, month, min(start.day, calendar.monthrange(year, month)[1]))
+
+    if grain == "day":
+        period_start = today - timedelta(days=11)
+    elif grain == "week":
+        period_start = today - timedelta(days=today.weekday() + 7 * 11)
+    else:
+        period_start = today.replace(day=1)
+        for _ in range(11):
+            period_start = add_period(period_start, -1)
+
+    periods = []
+    cursor = period_start
+    for _ in range(12):
+        next_start = add_period(cursor, 1)
+        end = min(today, next_start - timedelta(days=1))
+        periods.append((cursor, end))
+        cursor = next_start
+
+    def summarize(start: date, end: date, previous_start: date | None = None, previous_end: date | None = None) -> dict:
+        start_text, end_text = start.isoformat(), end.isoformat()
+        selected = [row for row in rows if row["work_date"] and start_text <= row["work_date"] <= end_text]
+        people = {row["source_user_id"] for row in selected}
+        reservations = Counter(row["source_user_id"] for row in selected)
+        total = sum(reservations.values())
+        top_count = max(1, (len(reservations) + 9) // 10) if reservations else 0
+        top_share = 100 * sum(sorted(reservations.values(), reverse=True)[:top_count]) / total if total else None
+        previous_people = set()
+        if previous_start and previous_end:
+            previous_people = {row["source_user_id"] for row in rows if row["work_date"] and previous_start.isoformat() <= row["work_date"] <= previous_end.isoformat()}
+        active_people = {row["source_user_id"] for row in selected if row["is_active"] == 1}
+        last_by_person = {}
+        for row in rows:
+            if row["work_date"] and row["source_user_id"] in active_people:
+                last_by_person[row["source_user_id"]] = max(last_by_person.get(row["source_user_id"], ""), row["work_date"])
+        ala = [(end - datetime.fromisoformat(last).date()).days for last in last_by_person.values()]
+        return {
+            "wau": len({row["source_user_id"] for row in rows if row["work_date"] and (end - timedelta(days=6)).isoformat() <= row["work_date"] <= end_text}),
+            "mau": len(people), "reserve_per_agent": round(total / len(people), 1) if people else None,
+            "sah": round(sum(max(0.0, float(row["hours"] or 0)) for row in selected), 1),
+            "sah_per_agent": round(sum(max(0.0, float(row["hours"] or 0)) for row in selected) / len(people), 1) if people else None,
+            "ala": round(sum(ala) / len(ala), 1) if ala else None,
+            "churn_rate": round(100 * len(previous_people - people) / len(previous_people), 1) if previous_people else None,
+            "top_10_share": round(top_share, 1) if top_share is not None else None,
+        }
+
+    trend = []
+    for index, (start, end) in enumerate(periods):
+        previous = periods[index - 1] if index else (add_period(start, -1), start - timedelta(days=1))
+        values = summarize(start, end, previous[0], previous[1])
+        values["label"] = start.strftime("%d %b") if grain == "day" else (start.strftime("%d %b") if grain == "week" else start.strftime("%b %Y"))
+        trend.append(values)
+    # KPI cards keep their definitions stable. WAU uses seven days, while the
+    # monthly activity and operator health measures use the latest 28 days.
     current_start = today - timedelta(days=27)
     previous_start = today - timedelta(days=55)
     previous_end = current_start - timedelta(days=1)
-    current_people = {row["source_user_id"] for row in rows if row["work_date"] and current_start.isoformat() <= row["work_date"] <= today.isoformat()}
-    previous_people = {row["source_user_id"] for row in rows if row["work_date"] and previous_start.isoformat() <= row["work_date"] <= previous_end.isoformat()}
-    current_rows = [row for row in rows if row["work_date"] and current_start.isoformat() <= row["work_date"] <= today.isoformat()]
-    hours = sum(max(0.0, float(row["hours"] or 0)) for row in current_rows)
-    last_by_person = {}
-    for row in rows:
-        if row["work_date"]:
-            last_by_person[row["source_user_id"]] = max(last_by_person.get(row["source_user_id"], ""), row["work_date"])
-    active_people = {row["source_user_id"] for row in rows if row["is_active"] == 1}
-    ala_values = [(today - datetime.fromisoformat(last).date()).days for person, last in last_by_person.items() if person in active_people]
-    reservations_by_person = Counter(row["source_user_id"] for row in current_rows)
-    total_reservations = sum(reservations_by_person.values())
-    top_count = max(1, (len(reservations_by_person) + 9) // 10) if reservations_by_person else 0
-    top_share = (100 * sum(sorted(reservations_by_person.values(), reverse=True)[:top_count]) / total_reservations
-                 if total_reservations else None)
-    return {
-        "wau": len({row["source_user_id"] for row in rows if row["work_date"] and (today - timedelta(days=6)).isoformat() <= row["work_date"] <= today.isoformat()}),
-        "mau": len(current_people), "reserve_per_agent": round(total_reservations / len(current_people), 1) if current_people else None,
-        "sah": round(hours, 1), "sah_per_agent": round(hours / len(current_people), 1) if current_people else None,
-        "ala": round(sum(ala_values) / len(ala_values), 1) if ala_values else None,
-        "churn_rate": round(100 * len(previous_people - current_people) / len(previous_people), 1) if previous_people else None,
-        "top_10_share": round(top_share, 1) if top_share is not None else None,
-        "period_start": current_start.isoformat(), "period_end": today.isoformat(),
-    }
+    latest = summarize(current_start, today, previous_start, previous_end)
+    return {**latest, "period_start": current_start.isoformat(), "period_end": today.isoformat(), "grain": grain, "trend": trend}
 
 
 def shift_performance_rows(db: Database, date_from: str = "", date_to: str = "", task: str = "", location: str = "") -> list[dict]:
@@ -1032,7 +1075,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_body(icons.read_bytes(), content_type="image/svg+xml")
         if path == "/":
             self.db.audit("view_dashboard", self.client_address[0], self.path, {})
-            return self.send_body(overview(dashboard(self.db)))
+            return self.send_body(overview(dashboard(self.db, grain=query.get("grain", ["week"])[0], metric=query.get("metric", ["reserve_per_agent"])[0])))
         if path == REPORTS_PATH:
             return self.send_body(reports_page())
         if path in {HR_PATH, HR_EXPORT}:

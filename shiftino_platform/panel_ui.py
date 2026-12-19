@@ -86,11 +86,15 @@ def layout(path: str, title: str, description: str, content: str, *, actions: st
 </main></div><script>{MENU_SCRIPT}{amount_script}{script}</script></body></html>"""
 
 
-def stats(items: tuple[tuple[str, object, str], ...]) -> str:
+def stats(items: tuple[tuple, ...]) -> str:
     cards = []
-    for label, value, tone in items:
-        display = f"{value:,}" if isinstance(value, int) else "—" if value is None else str(value)
-        cards.append(f'<div class="stat {escape(tone)}"><dt>{escape(label)}</dt><dd>{escape(display)}</dd></div>')
+    for item in items:
+        label, value, tone = item[:3]
+        definition = item[3] if len(item) > 3 else ""
+        display = f"{value:,}" if isinstance(value, int) else "?" if value is None else str(value)
+        definition_attr = f' data-definition="{escape(str(definition))}"' if definition else ""
+        focus_attr = ' tabindex="0"' if definition else ""
+        cards.append(f'<div class="stat {escape(tone)}"{definition_attr}{focus_attr}><dt>{escape(label)}</dt><dd>{escape(display)}</dd></div>')
     return '<dl class="stat-grid">' + "".join(cards) + '</dl>'
 
 
@@ -411,13 +415,13 @@ button:disabled{opacity:.55;cursor:default}
 .section-heading h2,.surface h2{font-size:15px;margin:0;font-weight:730;letter-spacing:-.015em}
 .surface h2{margin-bottom:12px}
 .stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:8px;margin:0 0 16px}
-.stat{padding:11px 12px;background:var(--surface);border:1px solid var(--line);border-radius:10px;min-width:0}
+.stat{position:relative;padding:11px 12px;background:var(--surface);border:1px solid var(--line);border-radius:10px;min-width:0}.stat[data-definition]{cursor:help}.stat[data-definition]:hover,.stat[data-definition]:focus-visible{border-color:var(--accent-border);box-shadow:0 7px 18px color-mix(in srgb,var(--accent) 12%,transparent);outline:none}.stat[data-definition]::after{content:attr(data-definition);position:absolute;z-index:5;left:10px;right:10px;top:calc(100% + 7px);padding:9px 10px;border:1px solid var(--accent-border);border-radius:8px;background:var(--ink);color:var(--surface);font-size:11px;font-weight:500;line-height:1.45;opacity:0;pointer-events:none;transform:translateY(-3px);transition:opacity .12s ease,transform .12s ease}.stat[data-definition]:hover::after,.stat[data-definition]:focus-visible::after{opacity:1;transform:translateY(0)}
 .stat dt{font-size:12px;color:var(--muted);font-weight:630}
 .stat dd{margin:4px 0 0;font-size:25px;line-height:1.2;font-weight:740;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
 .stat.good dd{color:var(--good)}.stat.warn dd{color:var(--warn)}.stat.bad dd{color:var(--bad)}
 .dashboard-split{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
 .overview-capacity .table-wrap{max-height:335px}
-.kpi-section{margin:0 0 18px}.kpi-section .section-heading{padding:14px 0 10px;border:0}.kpi-section .stat-grid{margin-bottom:0}.kpi-definition{margin:10px 0 0;color:var(--muted);font-size:11px;line-height:1.5}.eyebrow{font-size:10px;font-weight:800;letter-spacing:.12em;color:var(--accent-text)}
+.kpi-trend{margin:14px 0 0;padding:14px 0 4px;border-top:1px solid var(--line)}.kpi-trend-head{display:flex;align-items:end;justify-content:space-between;gap:12px}.kpi-trend h3{margin:4px 0 0;font-size:14px}.kpi-grain{display:flex;align-items:center;gap:7px}.kpi-grain label{font-size:11px;color:var(--muted)}.kpi-grain select{height:30px;padding:3px 8px;border:1px solid var(--field-border);border-radius:7px;background:var(--field);color:var(--ink);font-size:12px}.kpi-grain button{height:30px;padding:3px 10px;border:1px solid var(--accent-border);border-radius:7px;background:var(--accent);color:#fff;font-size:12px;font-weight:700}.kpi-trend-chart{display:grid;grid-template-columns:repeat(12,minmax(28px,1fr));align-items:stretch;gap:8px;height:174px;margin-top:14px;padding:10px 4px 0;border-bottom:1px solid var(--line)}.kpi-trend-point{height:100%;display:grid;grid-template-rows:auto 1fr auto;align-items:end;justify-items:center;gap:5px;min-width:0}.kpi-trend-bar{width:100%;max-width:30px;min-height:8px;align-self:end;border-radius:6px 6px 0 0;background:linear-gradient(180deg,var(--accent),#f39bea);box-shadow:0 0 14px color-mix(in srgb,var(--accent) 24%,transparent)}.kpi-trend-point span{font-size:10px;color:var(--muted);white-space:nowrap}.kpi-trend-point b{font-size:10px;font-variant-numeric:tabular-nums}.kpi-section{margin:0 0 18px}.kpi-section .section-heading{padding:14px 0 10px;border:0}.kpi-section .stat-grid{margin-bottom:0}.kpi-definition{margin:10px 0 0;color:var(--muted);font-size:11px;line-height:1.5}.eyebrow{font-size:10px;font-weight:800;letter-spacing:.12em;color:var(--accent-text)}
 .filters,.plan-form{display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:13px 14px}
 .filters label,.plan-form label{display:grid;gap:4px;font-size:12px;color:var(--sidebar-ink);font-weight:650}
 .filters input,.filters select,.plan-form input,.plan-form select{height:40px;min-width:0;width:100%;padding:6px 8px;border-radius:8px;border:1px solid var(--field-border);color:var(--ink);background:var(--field);font-size:13px;font-weight:500}
