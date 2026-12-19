@@ -44,7 +44,7 @@ from .warnings import (
     delete_warning_batch, record_warning_dispatch, update_warning_account, update_warning_gender, update_warning_message,
     monitoring_recipients, warning_recipients, warning_settings, warning_shift_history, warning_test_contact, warning_workbook,
 )
-from .group_management import MAX_UPLOAD, execute as execute_group_management, page as group_management_page, preview_upload
+from .group_management import GROUP_NAMES_BY_ID, MAX_UPLOAD, execute_batch as execute_group_management_batch, page as group_management_page, preview_upload
 from .xlsx_export import write_sheet
 
 
@@ -937,16 +937,20 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0 < length <= MAX_UPLOAD:
                     return self.send_json({"error": "Choose a nonempty workbook up to 32 MB."}, 413)
                 raw = self.rfile.read(length)
-                result = preview_upload(raw, query.get("filename", ["upload.xlsx"])[0], query.get("group", [""])[0])
+                group_value = query.get("group", "")
+                result = preview_upload(raw, query.get("filename", "upload.xlsx"), GROUP_NAMES_BY_ID.get(group_value, group_value))
                 return self.send_json(result)
             except (OSError, ValueError) as exc:
                 return self.send_json({"error": str(exc)}, 400)
         if parsed.path == "/api/group-management/final":
             try:
                 fields = self.read_update_fields()
-                result = execute_group_management(str(fields.get("token", "")), CdpClient())
+                raw_tokens = fields.get("tokens", fields.get("token", []))
+                if isinstance(raw_tokens, str):
+                    raw_tokens = [raw_tokens]
+                result = execute_group_management_batch([str(token) for token in raw_tokens], CdpClient())
                 self.db.audit("group_management_finalized", self.client_address[0], self.path, {
-                    "group": result.get("group"),
+                    "groups": result.get("groups", []),
                     "cleared": result.get("cleared", 0),
                     "assigned": result.get("assigned", 0),
                     "fallback_added": result.get("fallback_added", 0),
@@ -955,7 +959,11 @@ class Handler(BaseHTTPRequestHandler):
                 })
                 return self.send_json(result)
             except (OSError, ValueError, SourceError) as exc:
-                return self.send_json({"error": str(exc), "code": getattr(exc, "code", "GROUP_UPDATE_FAILED")}, 502)
+                return self.send_json({
+                    "error": str(exc),
+                    "code": getattr(exc, "code", "GROUP_UPDATE_FAILED"),
+                    "retry_after": getattr(exc, "retry_after", None),
+                }, 429 if getattr(exc, "code", "") == "RATE_LIMITED" else 502)
         if parsed.path == "/api/sync/open-shiftino":
             try:
                 CdpClient().open_admin_tab(activate=True)

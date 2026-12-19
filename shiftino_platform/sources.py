@@ -36,14 +36,14 @@ const checkCooldown = () => {
         Math.ceil(remaining / 1000) + ' seconds.');
 };
 const recordLimit = (response, attempt, final) => {
-    const backoff = 2000 * 2 ** attempt + Math.random() * 500;
-    const delay = Math.max(retryAfterMs(response), backoff, final ? 30000 : 0);
+    const backoff = Math.min(60000, 3000 * 2 ** Math.min(attempt, 5) + Math.random() * 1000);
+    const delay = Math.min(120000, Math.max(retryAfterMs(response), backoff, final ? 30000 : 0));
     window.shiftinoPanelRetryAt = Math.max(window.shiftinoPanelRetryAt || 0, Date.now() + Math.ceil(delay));
-    if (delay > 60000 || final) checkCooldown();
 };
 const fetchRead = async (url, options, timeout, attempts = 3) => {
     for (let attempt = 0; ; attempt++) {
-        checkCooldown();
+        const remaining = (window.shiftinoPanelRetryAt || 0) - Date.now();
+        if (remaining > 0) await sleep(remaining);
         const response = await fetch(url, {...options, signal: AbortSignal.timeout(timeout)});
         if (response.status !== 429) return response;
         recordLimit(response, attempt, attempt + 1 >= attempts);
@@ -452,40 +452,65 @@ class CdpClient:
 
     def apply_group_management(self, groups: dict[str, str], target_name: str, mobiles: list[str]) -> dict:
         """Replace one managed group and reconcile active users without a managed group."""
-        target_id = groups.get(target_name)
-        if not target_id:
-            raise ValueError("Unknown target group.")
+        return self.apply_group_management_batch(groups, [{"group": target_name, "numbers": mobiles}])
+
+    def apply_group_management_batch(self, groups: dict[str, str], assignments: list[dict]) -> dict:
+        """Replace every managed group in one pass so users cannot retain duplicates."""
+        if not assignments or {item.get("group") for item in assignments} != set(groups):
+            raise ValueError("Every managed group must be included in the final update.")
+        normalized = []
+        for item in assignments:
+            name = item.get("group")
+            if name not in groups:
+                raise ValueError("Unknown target group.")
+            normalized.append({"group": name, "id": groups[name], "numbers": item.get("numbers", [])})
         expression = f"""(async()=>{{
-            const base={json.dumps(self.origin)}, target={json.dumps(target_id)}, targetName={json.dumps(target_name)},
-                numbers={json.dumps(mobiles, ensure_ascii=False)}, groupIds={json.dumps(groups)};
+            const base={json.dumps(self.origin)}, assignments={json.dumps(normalized, ensure_ascii=False)}, groupIds={json.dumps(groups)};
             {_FETCH_INERTIA}
             {_CSRF_HEADERS}
             const normalize = value => String(value ?? '').replace(/[\\s()-]/g,'').replace(/^\\+98/,'0').replace(/^0098/,'0');
             const headers = csrfHeaders();
+            const mutationGap = ms => sleep(ms);
             const postJson = async (path, body) => {{
-                checkCooldown();
-                const response = await fetch(path, {{method:'POST', credentials:'same-origin', headers, body:JSON.stringify(body), redirect:'manual', signal:AbortSignal.timeout(60000)}});
+                await mutationGap(5000);
+                const response = await fetchRead(path, {{method:'POST', credentials:'same-origin', headers, body:JSON.stringify(body), redirect:'manual'}}, 60000, 5);
                 if (response.status === 429) recordLimit(response, 0, true);
                 if (!response.ok && response.type !== 'opaqueredirect') throw Error('Shiftino rejected '+path+' (HTTP '+response.status+').');
             }};
-            const remove = async id => {{
-                checkCooldown();
-                const response = await fetch('/admin/user-groups/'+encodeURIComponent(target)+'/remove-member/'+encodeURIComponent(id), {{method:'DELETE',credentials:'same-origin',headers,redirect:'manual',signal:AbortSignal.timeout(60000)}});
+            const remove = async (groupId,id) => {{
+                await mutationGap(5000);
+                const response = await fetchRead('/admin/user-groups/'+encodeURIComponent(groupId)+'/remove-member/'+encodeURIComponent(id), {{method:'DELETE',credentials:'same-origin',headers,redirect:'manual'}}, 60000, 5);
                 if (response.status === 429) recordLimit(response, 0, true);
                 if (!response.ok && response.type !== 'opaqueredirect') throw Error('Shiftino rejected member removal (HTTP '+response.status+').');
             }};
-            const detail = await fetchProps('/admin/user-groups/'+encodeURIComponent(target), 1);
-            const assigned = detail.props.assignedUsers || detail.props.members || detail.props.users || [];
-            for (const user of assigned) await remove(user.id);
-            const users=[];
-            for(let page=1,last=1;page<=last;page++){{
-                const result=await fetchProps('/admin/users?is_active=true&page='+page, 1);
-                const series=readPage(result.props.users,page,'active users'); last=series.last; users.push(...series.rows);
+            const checkpointKey=JSON.stringify(assignments.map(item=>[item.id,item.numbers]));
+            if (!window.shiftinoGroupManagementCheckpoint || window.shiftinoGroupManagementCheckpoint.key!==checkpointKey) window.shiftinoGroupManagementCheckpoint={{key:checkpointKey,cleared:{{}},users:null,selectedByGroup:null,importMissing:[],added:{{}},fallbackAdded:false}};
+            const checkpoint=window.shiftinoGroupManagementCheckpoint;
+            const assigned=[];
+            for (const item of assignments) {{
+                if (checkpoint.cleared[item.id]) continue;
+                const detail=await fetchProps('/admin/user-groups/'+encodeURIComponent(item.id),1);
+                const members=detail.props.assignedUsers || detail.props.members || detail.props.users || [];
+                assigned.push(...members.map(user=>({{...user,group:item.group}})));
+                for (const user of members) await remove(item.id,user.id);
+                checkpoint.cleared[item.id]=true;
+            }}
+            const users=checkpoint.users || [];
+            if (!users.length) {{
+                for(let page=1,last=1;page<=last;page++){{
+                    const result=await fetchProps('/admin/users?is_active=true&page='+page, 1);
+                    const series=readPage(result.props.users,page,'active users'); last=series.last; users.push(...series.rows);
+                }}
+                checkpoint.users=users;
             }}
             const byMobile = new Map(users.map(user=>[normalize(user.mobile),user]));
-            const selected=[]; const importMissing=[];
-            for(const mobile of numbers) {{ const user=byMobile.get(normalize(mobile)); if(user) selected.push(user.id); else importMissing.push(mobile); }}
-            for(let i=0;i<selected.length;i+=100) await postJson('/admin/user-groups/'+encodeURIComponent(target)+'/add-members',{{user_ids:selected.slice(i,i+100)}});
+            let selectedByGroup=checkpoint.selectedByGroup; let importMissing=checkpoint.importMissing || [];
+            if (!selectedByGroup) {{
+                selectedByGroup={{}}; const selectedIds=new Set();
+                for(const item of assignments) {{ selectedByGroup[item.group]=[]; for(const mobile of item.numbers) {{ const user=byMobile.get(normalize(mobile)); if(user) {{ if(!selectedIds.has(user.id)) {{ selectedByGroup[item.group].push(user.id); selectedIds.add(user.id); }} }} else importMissing.push(mobile); }} }}
+                checkpoint.selectedByGroup=selectedByGroup; checkpoint.importMissing=importMissing;
+            }}
+            for(const item of assignments) {{ if(checkpoint.added[item.id]) continue; for(let i=0;i<selectedByGroup[item.group].length;i+=100) await postJson('/admin/user-groups/'+encodeURIComponent(item.id)+'/add-members',{{user_ids:selectedByGroup[item.group].slice(i,i+100)}}); checkpoint.added[item.id]=true; }}
             const managed = new Set(Object.values(groupIds));
             const memberships = new Map();
             for(const gid of managed) {{
@@ -494,9 +519,12 @@ class CdpClient:
             }}
             const fallbackId=groupIds.NewJoiner; const missing=[]; const fallback=[];
             for(const user of users) if(!memberships.has(String(user.id))) {{ missing.push({{id:user.id,name:user.name,mobile:user.mobile,employee_code:user.employee_code}}); fallback.push(user.id); }}
-            for(let i=0;i<fallback.length;i+=100) if(fallbackId) await postJson('/admin/user-groups/'+encodeURIComponent(fallbackId)+'/add-members',{{user_ids:fallback.slice(i,i+100)}});
+            for(let i=0;i<fallback.length;i+=100) if(fallbackId && !checkpoint.fallbackAdded) await postJson('/admin/user-groups/'+encodeURIComponent(fallbackId)+'/add-members',{{user_ids:fallback.slice(i,i+100)}});
+            checkpoint.fallbackAdded=true;
             const unresolved = fallbackId ? [] : missing;
-            return JSON.stringify({{cleared:assigned.length,assigned:selected.length,import_missing:importMissing,fallback_added:fallback.length,missing:unresolved}});
+            const selectedTotal=Object.values(selectedByGroup).reduce((total,values)=>total+values.length,0);
+            window.shiftinoGroupManagementCheckpoint=null;
+            return JSON.stringify({{cleared:assigned.length,assigned:selectedTotal,import_missing:importMissing,fallback_added:fallback.length,missing:unresolved,groups:assignments.map(item=>item.group)}});
         }})()"""
         value = self._evaluate(self.wait_for_session(), expression, timeout=900)
         try:
@@ -505,7 +533,7 @@ class CdpClient:
             raise SourceError("Shiftino returned an invalid group update result.", "GROUP_UPDATE_FAILED") from exc
         if not isinstance(result, dict):
             raise SourceError("Shiftino returned an invalid group update result.", "GROUP_UPDATE_FAILED")
-        return result | {"group": target_name}
+        return result
 
     def activate_shift(self, shift: dict) -> str:
         expected = {key: shift[key] for key in ("id", "task_name", "title", "start_date", "end_date")}
