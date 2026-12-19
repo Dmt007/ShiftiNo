@@ -44,6 +44,7 @@ from .warnings import (
     delete_warning_batch, record_warning_dispatch, update_warning_account, update_warning_gender, update_warning_message,
     monitoring_recipients, warning_recipients, warning_settings, warning_shift_history, warning_test_contact, warning_workbook,
 )
+from .group_management import MAX_UPLOAD, execute as execute_group_management, page as group_management_page, preview_upload
 from .xlsx_export import write_sheet
 
 
@@ -930,6 +931,31 @@ class Handler(BaseHTTPRequestHandler):
             return self.post_warning_report()
         if parsed.path == "/api/import-shift-range":
             return self.start_range_update(query)
+        if parsed.path == "/api/group-management/preview":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= MAX_UPLOAD:
+                    return self.send_json({"error": "Choose a nonempty workbook up to 32 MB."}, 413)
+                raw = self.rfile.read(length)
+                result = preview_upload(raw, query.get("filename", ["upload.xlsx"])[0], query.get("group", [""])[0])
+                return self.send_json(result)
+            except (OSError, ValueError) as exc:
+                return self.send_json({"error": str(exc)}, 400)
+        if parsed.path == "/api/group-management/final":
+            try:
+                fields = self.read_update_fields()
+                result = execute_group_management(str(fields.get("token", "")), CdpClient())
+                self.db.audit("group_management_finalized", self.client_address[0], self.path, {
+                    "group": result.get("group"),
+                    "cleared": result.get("cleared", 0),
+                    "assigned": result.get("assigned", 0),
+                    "fallback_added": result.get("fallback_added", 0),
+                    "import_missing_count": len(result.get("import_missing", [])),
+                    "unresolved_count": len(result.get("missing", [])),
+                })
+                return self.send_json(result)
+            except (OSError, ValueError, SourceError) as exc:
+                return self.send_json({"error": str(exc), "code": getattr(exc, "code", "GROUP_UPDATE_FAILED")}, 502)
         if parsed.path == "/api/sync/open-shiftino":
             try:
                 CdpClient().open_admin_tab(activate=True)
@@ -1078,6 +1104,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_body(overview(dashboard(self.db, grain=query.get("grain", ["week"])[0], metric=query.get("metric", ["reserve_per_agent"])[0])))
         if path == REPORTS_PATH:
             return self.send_body(reports_page())
+        if path == "/group-management":
+            return self.send_body(group_management_page())
         if path in {HR_PATH, HR_EXPORT}:
             return self.serve_hr_report(query, export=path == HR_EXPORT)
         if path == WARNING_PATH:

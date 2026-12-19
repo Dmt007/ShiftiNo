@@ -450,6 +450,63 @@ class CdpClient:
         if self._evaluate(tab, expression, timeout=100) is not True:
             raise SourceError("Shiftino did not confirm the requested account status.")
 
+    def apply_group_management(self, groups: dict[str, str], target_name: str, mobiles: list[str]) -> dict:
+        """Replace one managed group and reconcile active users without a managed group."""
+        target_id = groups.get(target_name)
+        if not target_id:
+            raise ValueError("Unknown target group.")
+        expression = f"""(async()=>{{
+            const base={json.dumps(self.origin)}, target={json.dumps(target_id)}, targetName={json.dumps(target_name)},
+                numbers={json.dumps(mobiles, ensure_ascii=False)}, groupIds={json.dumps(groups)};
+            {_FETCH_INERTIA}
+            {_CSRF_HEADERS}
+            const normalize = value => String(value ?? '').replace(/[\\s()-]/g,'').replace(/^\\+98/,'0').replace(/^0098/,'0');
+            const headers = csrfHeaders();
+            const postJson = async (path, body) => {{
+                checkCooldown();
+                const response = await fetch(path, {{method:'POST', credentials:'same-origin', headers, body:JSON.stringify(body), redirect:'manual', signal:AbortSignal.timeout(60000)}});
+                if (response.status === 429) recordLimit(response, 0, true);
+                if (!response.ok && response.type !== 'opaqueredirect') throw Error('Shiftino rejected '+path+' (HTTP '+response.status+').');
+            }};
+            const remove = async id => {{
+                checkCooldown();
+                const response = await fetch('/admin/user-groups/'+encodeURIComponent(target)+'/remove-member/'+encodeURIComponent(id), {{method:'DELETE',credentials:'same-origin',headers,redirect:'manual',signal:AbortSignal.timeout(60000)}});
+                if (response.status === 429) recordLimit(response, 0, true);
+                if (!response.ok && response.type !== 'opaqueredirect') throw Error('Shiftino rejected member removal (HTTP '+response.status+').');
+            }};
+            const detail = await fetchProps('/admin/user-groups/'+encodeURIComponent(target), 1);
+            const assigned = detail.props.assignedUsers || detail.props.members || detail.props.users || [];
+            for (const user of assigned) await remove(user.id);
+            const users=[];
+            for(let page=1,last=1;page<=last;page++){{
+                const result=await fetchProps('/admin/users?is_active=true&page='+page, 1);
+                const series=readPage(result.props.users,page,'active users'); last=series.last; users.push(...series.rows);
+            }}
+            const byMobile = new Map(users.map(user=>[normalize(user.mobile),user]));
+            const selected=[]; const importMissing=[];
+            for(const mobile of numbers) {{ const user=byMobile.get(normalize(mobile)); if(user) selected.push(user.id); else importMissing.push(mobile); }}
+            for(let i=0;i<selected.length;i+=100) await postJson('/admin/user-groups/'+encodeURIComponent(target)+'/add-members',{{user_ids:selected.slice(i,i+100)}});
+            const managed = new Set(Object.values(groupIds));
+            const memberships = new Map();
+            for(const gid of managed) {{
+                const result=await fetchProps('/admin/user-groups/'+encodeURIComponent(gid),1);
+                for(const user of (result.props.assignedUsers || result.props.members || result.props.users || [])) memberships.set(String(user.id),gid);
+            }}
+            const fallbackId=groupIds.NewJoiner; const missing=[]; const fallback=[];
+            for(const user of users) if(!memberships.has(String(user.id))) {{ missing.push({{id:user.id,name:user.name,mobile:user.mobile,employee_code:user.employee_code}}); fallback.push(user.id); }}
+            for(let i=0;i<fallback.length;i+=100) if(fallbackId) await postJson('/admin/user-groups/'+encodeURIComponent(fallbackId)+'/add-members',{{user_ids:fallback.slice(i,i+100)}});
+            const unresolved = fallbackId ? [] : missing;
+            return JSON.stringify({{cleared:assigned.length,assigned:selected.length,import_missing:importMissing,fallback_added:fallback.length,missing:unresolved}});
+        }})()"""
+        value = self._evaluate(self.wait_for_session(), expression, timeout=900)
+        try:
+            result = json.loads(value)
+        except (TypeError, ValueError) as exc:
+            raise SourceError("Shiftino returned an invalid group update result.", "GROUP_UPDATE_FAILED") from exc
+        if not isinstance(result, dict):
+            raise SourceError("Shiftino returned an invalid group update result.", "GROUP_UPDATE_FAILED")
+        return result | {"group": target_name}
+
     def activate_shift(self, shift: dict) -> str:
         expected = {key: shift[key] for key in ("id", "task_name", "title", "start_date", "end_date")}
         expression = f"""(async () => {{
