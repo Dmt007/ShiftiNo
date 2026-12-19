@@ -495,8 +495,8 @@ class CdpClient:
                 for (const user of members) await remove(item.id,user.id);
                 checkpoint.cleared[item.id]=true;
             }}
-            const users=checkpoint.users || [];
-            if (!users.length) {{
+            const users=checkpoint.users !== null ? checkpoint.users : [];
+            if (checkpoint.users === null) {{
                 for(let page=1,last=1;page<=last;page++){{
                     const result=await fetchProps('/admin/users?is_active=true&page='+page, 1);
                     const series=readPage(result.props.users,page,'active users'); last=series.last; users.push(...series.rows);
