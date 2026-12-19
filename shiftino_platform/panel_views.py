@@ -27,6 +27,7 @@ def user_group_filter(groups: list[dict], selected: str) -> str:
 
 def overview(data: dict) -> str:
     m = data["metrics"]
+    k = m["operator_kpis"]
     attendance_rate = m["attendance_rate"]
     indicators = stats((
         ("Stored shifts", m["total"], ""),
@@ -36,6 +37,13 @@ def overview(data: dict) -> str:
         ("Present", m["present"] or 0, "good"),
         ("Absent", m["absent"] or 0, "warn"),
         ("Attendance rate vs plan", f"{attendance_rate:.1f}%" if attendance_rate is not None else None, "good"),
+    ))
+    operator_kpis = stats((
+        ("WAU", k["wau"], ""), ("MAU", k["mau"], ""),
+        ("Reserve / active agent", k["reserve_per_agent"], "good"),
+        ("SAH", k["sah"], "good"), ("SAH / agent", k["sah_per_agent"], "good"),
+        ("ALA (days)", k["ala"], ""), ("Churn rate", f'{k["churn_rate"]:.1f}%' if k["churn_rate"] is not None else None, "warn"),
+        ("Top 10% reservation share", f'{k["top_10_share"]:.1f}%' if k["top_10_share"] is not None else None, ""),
     ))
     capacity = table(
         "Latest capacity by work date", data["latest"],
@@ -63,6 +71,9 @@ def overview(data: dict) -> str:
     )) + "</div></section>"
     content = (
         indicators
+        + '<section class="kpi-section"><div class="section-heading"><div><span class="eyebrow">OPERATOR KPIs</span><h2>Engagement and activity</h2></div><span class="overview-notes">'
+        + f'{k["period_start"]} to {k["period_end"]}</span></div>' + operator_kpis
+        + '<p class="kpi-definition">WAU and MAU count unique people with valid booked reservations. Reserve per agent is reservations per unique person. SAH is total booked shift hours. ALA is average days since the last booked shift. Churn compares the previous 28 days with the current 28 days.</p></section>'
         + '<p class="overview-notes">'
         + f'{m["over_capacity"] or 0:,} shifts above capacity'
         + '</p>' + f'<div class="overview-capacity">{capacity}</div>'

@@ -6,6 +6,7 @@ import json
 import os
 import threading
 import time
+from collections import Counter
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from hmac import compare_digest
@@ -30,6 +31,7 @@ from .locations import report_location
 from .panel_ui import DATA_UPDATE_SLOT, LOGO_URL, NAV_ICONS_URL, PAGE_SIZE, data_update_badge, layout, link, page_number, paging, table as render_table, with_query
 from .panel_views import PLAN_COLUMNS, overview, plans, report, shift_opening, user_group_filter
 from .attendance_analytics import ANALYTICS_PATH, DIMENSIONS, attendance_distribution, analytics_page
+from .reports_views import REPORTS_PATH, reports_page
 from .people_performance import people_performance_rows
 from .plans import PLAN_DIMENSIONS, PLAN_VALUES, plan_entry, plan_key, plan_targets
 from .panel_sync import ATTENDANCE_WORKBOOK, LIVE_SOURCES, MAX_WORKBOOK_SIZE, SOURCES, PanelSync, UpdateInProgress, default_range, recover_interrupted_runs, validate_range
@@ -142,7 +144,44 @@ def dashboard(db: Database) -> dict:
     metrics["attendance_rate"] = round(100 * present / planned, 1) if planned else None
     latest = sorted(grouped.values(), key=lambda row: row["work_date"], reverse=True)[:18]
     issues = db.rows("SELECT severity,rule_code,entity_type,entity_key,created_at FROM data_quality_issues WHERE resolved_at IS NULL ORDER BY id DESC LIMIT 10")
+    metrics["operator_kpis"] = operator_kpis(db)
     return {"metrics": metrics, "runs": runs, "latest": latest, "issues": issues}
+
+
+def operator_kpis(db: Database, *, today=None) -> dict:
+    today = today or datetime.now(TEHRAN).date()
+    rows = db.rows(f"""SELECT r.source_user_id, u.is_active, date(s.start_at) work_date,
+        (julianday(s.end_at)-julianday(s.start_at))*24.0 hours
+        FROM reportable_shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
+        JOIN users u ON u.source_user_id=r.source_user_id
+        WHERE {BOOKING_KIND_SQL}='booked'""")
+    current_start = today - timedelta(days=27)
+    previous_start = today - timedelta(days=55)
+    previous_end = current_start - timedelta(days=1)
+    current_people = {row["source_user_id"] for row in rows if row["work_date"] and current_start.isoformat() <= row["work_date"] <= today.isoformat()}
+    previous_people = {row["source_user_id"] for row in rows if row["work_date"] and previous_start.isoformat() <= row["work_date"] <= previous_end.isoformat()}
+    current_rows = [row for row in rows if row["work_date"] and current_start.isoformat() <= row["work_date"] <= today.isoformat()]
+    hours = sum(max(0.0, float(row["hours"] or 0)) for row in current_rows)
+    last_by_person = {}
+    for row in rows:
+        if row["work_date"]:
+            last_by_person[row["source_user_id"]] = max(last_by_person.get(row["source_user_id"], ""), row["work_date"])
+    active_people = {row["source_user_id"] for row in rows if row["is_active"] == 1}
+    ala_values = [(today - datetime.fromisoformat(last).date()).days for person, last in last_by_person.items() if person in active_people]
+    reservations_by_person = Counter(row["source_user_id"] for row in current_rows)
+    total_reservations = sum(reservations_by_person.values())
+    top_count = max(1, (len(reservations_by_person) + 9) // 10) if reservations_by_person else 0
+    top_share = (100 * sum(sorted(reservations_by_person.values(), reverse=True)[:top_count]) / total_reservations
+                 if total_reservations else None)
+    return {
+        "wau": len({row["source_user_id"] for row in rows if row["work_date"] and (today - timedelta(days=6)).isoformat() <= row["work_date"] <= today.isoformat()}),
+        "mau": len(current_people), "reserve_per_agent": round(total_reservations / len(current_people), 1) if current_people else None,
+        "sah": round(hours, 1), "sah_per_agent": round(hours / len(current_people), 1) if current_people else None,
+        "ala": round(sum(ala_values) / len(ala_values), 1) if ala_values else None,
+        "churn_rate": round(100 * len(previous_people - current_people) / len(previous_people), 1) if previous_people else None,
+        "top_10_share": round(top_share, 1) if top_share is not None else None,
+        "period_start": current_start.isoformat(), "period_end": today.isoformat(),
+    }
 
 
 def shift_performance_rows(db: Database, date_from: str = "", date_to: str = "", task: str = "", location: str = "") -> list[dict]:
@@ -994,6 +1033,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             self.db.audit("view_dashboard", self.client_address[0], self.path, {})
             return self.send_body(overview(dashboard(self.db)))
+        if path == REPORTS_PATH:
+            return self.send_body(reports_page())
         if path in {HR_PATH, HR_EXPORT}:
             return self.serve_hr_report(query, export=path == HR_EXPORT)
         if path == WARNING_PATH:

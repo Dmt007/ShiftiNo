@@ -28,17 +28,24 @@ def render_hr_report(view: str, fields: dict[str, str], result: HrReport | None,
         for section in result.tables:
             if section.rates:
                 rate = section.rates[0]
-                label_key = next(iter(section.columns))
+                label_keys = [key for key in ("work_date", "week", "task", "location", "shift_name")
+                              if section.rows and key in section.rows[0]]
                 bars = []
-                for row in section.rows[:30]:
+                chart_rows = sorted(section.rows, key=lambda row: (row.get(rate) is None, row.get(rate) or 0, -(row.get("booked") or row.get("plan") or 0)))
+                for row in chart_rows[:20]:
                     value = row.get(rate)
                     if value is None:
                         continue
-                    label = escape(str(row.get(label_key, "—")))
-                    bars.append(f'<div class="hr-chart-row"><div><span>{label}</span><b>{value:.1f}%</b></div><i><em style="width:{max(0,min(100,value))}%"></em></i></div>')
+                    count_key = {"absence_rate": "absent", "cancellation_rate": "canceled", "late_share": "late", "coverage": "opened_capacity"}.get(rate)
+                    count = row.get(count_key) if count_key else None
+                    display = f'{count} ({value:.1f}%)' if count is not None else f'{value:.1f}%'
+                    label = escape(" · ".join(str(row.get(key, "—")) for key in label_keys) or "—")
+                    bars.append(f'<div class="hr-chart-row"><div><span title="{label}">{label}</span><b>{display}</b></div><i><em style="width:{max(0,min(100,value))}%"></em></i></div>')
                 if bars:
-                    content += f'<section class="panel surface hr-chart"><h2>{escape(section.title)}</h2>{"".join(bars)}</section>'
-            content += table(section.title, section.rows, section.columns, rates=section.rates, empty=section.empty)
+                    chart_label = "Lowest coverage first" if rate == "coverage" else "Lowest rate first"
+                    content += f'<section class="panel surface hr-chart"><div class="chart-heading"><div><span class="eyebrow">VISUAL SUMMARY</span><h2>{escape(section.title)}</h2></div><span class="chart-note">{chart_label} · {min(20, len(chart_rows))} groups</span></div>{"".join(bars)}</section>'
+            content += table(section.title, section.rows, section.columns, rates=section.rates, empty=section.empty,
+                             actions='<span class="table-context">Detailed records</span>')
         content += '<details class="panel surface hr-definitions"><summary>Metric definitions</summary><ul>'
         content += "".join(f"<li>{escape(note)}</li>" for note in result.notes)
         content += '</ul></details>'
@@ -56,5 +63,6 @@ text-decoration:none;font-size:13px;font-weight:650;border-bottom:2px solid tran
 .hr-definitions ul{margin:10px 0 0;padding-left:19px}
 .hr-definitions li+li{margin-top:5px}
 .hr-error{color:var(--bad)}
-.hr-chart-row{margin:0 0 12px}.hr-chart-row>div{display:flex;justify-content:space-between;gap:12px;font-size:12px}.hr-chart-row i{display:block;height:9px;margin-top:5px;border-radius:8px;background:var(--track);overflow:hidden}.hr-chart-row em{display:block;height:100%;border-radius:8px;background:var(--accent)}
+.hr-chart,.attendance-chart{padding:18px 20px 20px}.chart-heading{display:flex;align-items:end;justify-content:space-between;gap:16px;margin-bottom:18px}.chart-heading h2{margin:3px 0 0;font-size:16px}.eyebrow{font-size:10px;font-weight:800;letter-spacing:.12em;color:var(--accent-text)}.chart-note,.table-context{font-size:11px;color:var(--muted)}.hr-chart-row{margin:0 0 14px}.hr-chart-row>div{display:flex;justify-content:space-between;gap:16px;font-size:12px;line-height:18px}.hr-chart-row>div span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:78%}.hr-chart-row>div b{font-variant-numeric:tabular-nums;color:var(--ink)}.hr-chart-row i{display:block;height:10px;margin-top:5px;border-radius:8px;background:var(--track);overflow:hidden}.hr-chart-row em{display:block;height:100%;border-radius:8px;background:linear-gradient(90deg,var(--accent),var(--accent-text))}.data-panel{overflow:hidden}.data-panel .section-heading{padding:14px 18px}.data-panel .table-context{font-weight:500}
+@media(max-width:640px){.chart-heading{align-items:flex-start;flex-direction:column;gap:5px}}
 """

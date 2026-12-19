@@ -12,12 +12,7 @@ NAVIGATION = (
         ("/campaigns", "Campaigns", "trophy"), ("/bulk-sms", "Bulk SMS", "message-square"),
     )),
     ("Reports", (
-        ("/hr-analytics", "HR analytics", "chart-no-axes-column-increasing"),
-        ("/attendance-analytics", "Attendance analytics", "chart-no-axes-column-increasing"),
-        ("/shift-performance", "Shift performance", "chart-column"),
-        ("/performance", "People performance", "users-round"), ("/attendance-audit", "Attendance audit", "clipboard-check"),
-        ("/attendance-warnings", "Attendance warnings", "bell-ring"),
-        ("/first-booking-warnings", "First booking warnings", "bell-ring"),
+        ("/reports", "Reports", "chart-no-axes-column-increasing"),
     )),
     ("Records", (
         ("/shifts", "Shifts", "calendar-clock"), ("/reservations", "Reservations", "ticket-check"),
@@ -422,6 +417,7 @@ button:disabled{opacity:.55;cursor:default}
 .stat.good dd{color:var(--good)}.stat.warn dd{color:var(--warn)}.stat.bad dd{color:var(--bad)}
 .dashboard-split{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
 .overview-capacity .table-wrap{max-height:335px}
+.kpi-section{margin:0 0 18px}.kpi-section .section-heading{padding:14px 0 10px;border:0}.kpi-section .stat-grid{margin-bottom:0}.kpi-definition{margin:10px 0 0;color:var(--muted);font-size:11px;line-height:1.5}.eyebrow{font-size:10px;font-weight:800;letter-spacing:.12em;color:var(--accent-text)}
 .filters,.plan-form{display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:13px 14px}
 .filters label,.plan-form label{display:grid;gap:4px;font-size:12px;color:var(--sidebar-ink);font-weight:650}
 .filters input,.filters select,.plan-form input,.plan-form select{height:40px;min-width:0;width:100%;padding:6px 8px;border-radius:8px;border:1px solid var(--field-border);color:var(--ink);background:var(--field);font-size:13px;font-weight:500}
