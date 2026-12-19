@@ -8,7 +8,43 @@ from unittest.mock import Mock, patch
 
 from shiftino_platform.db import Database
 from shiftino_platform.panel_sync import ATTENDANCE_WORKBOOK, PANEL_UPDATE, PanelSync
-from shiftino_platform.sources import CdpClient, SourceError, _FETCH_INERTIA, _SESSION_READY
+from shiftino_platform.sources import CdpClient, SourceError, _FETCH_INERTIA, _SESSION_READY, flatten_pages
+
+
+class ShiftPaginationTests(TestCase):
+    @staticmethod
+    def page(*ids, total, complete=True):
+        return {"data": [{"id": sid} for sid in ids], "props": {"shifts": {"total": total}},
+                "source_complete": complete}
+
+    def test_overlapping_pages_are_reloaded_in_disjoint_date_ranges(self):
+        client = CdpClient()
+        original = [self.page("a", "b", total=4, complete=False), self.page("b", "c", total=4)]
+        left = [self.page("a", "b", total=2)]
+        right = [self.page("c", "missing", total=2)]
+        with patch.object(client, "_eval", side_effect=[(original, 0), (left, 0), (right, 0)]) as evaluate:
+            pages = client.pages("shifts", {"date_from": "2026-12-12", "date_to": "2026-12-18"})
+        self.assertIn('"date_to": "2026-12-15"', evaluate.call_args_list[1].args[0])
+        self.assertIn('"date_from": "2026-12-16"', evaluate.call_args_list[2].args[0])
+        self.assertEqual([row["id"] for row in flatten_pages(pages)], ["a", "b", "c", "missing"])
+        self.assertEqual([(page["page"], page["last_page"], page["source_complete"]) for page in pages],
+                         [(1, 2, False), (2, 2, True)])
+
+    def test_single_day_with_missing_rows_is_retried_and_fails_if_still_incomplete(self):
+        client = CdpClient()
+        with patch.object(client, "_eval", return_value=([self.page("a", total=2)], 0)) as evaluate:
+            with self.assertRaises(SourceError) as error:
+                client.pages("shifts", {"date_from": "2026-12-12", "date_to": "2026-12-12"})
+        self.assertEqual(error.exception.code, "INCOMPLETE_SOURCE")
+        self.assertEqual(evaluate.call_count, 2)
+
+    def test_shift_repeated_across_recovery_ranges_is_rejected(self):
+        client = CdpClient()
+        subset = [self.page("a", total=1)]
+        with patch.object(client, "_eval", side_effect=[([], 0), (subset, 0), (subset, 0)]):
+            with self.assertRaises(SourceError) as error:
+                client.pages("shifts", {"date_from": "2026-12-12", "date_to": "2026-12-13"})
+        self.assertEqual(error.exception.code, "INCOMPLETE_SOURCE")
 
 
 class RateLimitTests(TestCase):

@@ -26,6 +26,18 @@ def render_hr_report(view: str, fields: dict[str, str], result: HrReport | None,
         actions = link(with_query(HR_EXPORT, {"view": view, **fields}), "Download Excel")
         content += stats(result.cards)
         for section in result.tables:
+            if section.rates:
+                rate = section.rates[0]
+                label_key = next(iter(section.columns))
+                bars = []
+                for row in section.rows[:30]:
+                    value = row.get(rate)
+                    if value is None:
+                        continue
+                    label = escape(str(row.get(label_key, "—")))
+                    bars.append(f'<div class="hr-chart-row"><div><span>{label}</span><b>{value:.1f}%</b></div><i><em style="width:{max(0,min(100,value))}%"></em></i></div>')
+                if bars:
+                    content += f'<section class="panel surface hr-chart"><h2>{escape(section.title)}</h2>{"".join(bars)}</section>'
             content += table(section.title, section.rows, section.columns, rates=section.rates, empty=section.empty)
         content += '<details class="panel surface hr-definitions"><summary>Metric definitions</summary><ul>'
         content += "".join(f"<li>{escape(note)}</li>" for note in result.notes)
@@ -44,4 +56,5 @@ text-decoration:none;font-size:13px;font-weight:650;border-bottom:2px solid tran
 .hr-definitions ul{margin:10px 0 0;padding-left:19px}
 .hr-definitions li+li{margin-top:5px}
 .hr-error{color:var(--bad)}
+.hr-chart-row{margin:0 0 12px}.hr-chart-row>div{display:flex;justify-content:space-between;gap:12px;font-size:12px}.hr-chart-row i{display:block;height:9px;margin-top:5px;border-radius:8px;background:var(--track);overflow:hidden}.hr-chart-row em{display:block;height:100%;border-radius:8px;background:var(--accent)}
 """

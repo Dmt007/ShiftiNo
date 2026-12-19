@@ -7,7 +7,7 @@ import os
 import threading
 import time
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hmac import compare_digest
 from openpyxl import Workbook
 from openpyxl.styles import Alignment
@@ -29,6 +29,8 @@ from .keys import mobile_for_sms
 from .locations import report_location
 from .panel_ui import DATA_UPDATE_SLOT, LOGO_URL, NAV_ICONS_URL, PAGE_SIZE, data_update_badge, layout, link, page_number, paging, table as render_table, with_query
 from .panel_views import PLAN_COLUMNS, overview, plans, report, shift_opening, user_group_filter
+from .attendance_analytics import ANALYTICS_PATH, DIMENSIONS, attendance_distribution, analytics_page
+from .people_performance import people_performance_rows
 from .plans import PLAN_DIMENSIONS, PLAN_VALUES, plan_entry, plan_key, plan_targets
 from .panel_sync import ATTENDANCE_WORKBOOK, LIVE_SOURCES, MAX_WORKBOOK_SIZE, SOURCES, PanelSync, UpdateInProgress, default_range, recover_interrupted_runs, validate_range
 from .report_dimensions import ATTENDANCE_JOIN_SQL, ATTENDANCE_OUTCOME_SQL, ATTENDANCE_RAW_SQL, BOOKING_KIND_SQL, REPORT_BOOKING_SQL, SHIFT_LOCATION_SQL, SHIFT_PERIOD_SQL, TEHRAN
@@ -214,44 +216,6 @@ def shift_performance_rows(db: Database, date_from: str = "", date_to: str = "",
         booked, absent = group["booked_count"], group["absent_count"]
         group["absent_rate_of_booked"] = round(100 * absent / booked, 1) if booked and absent <= booked else None
     return sorted(groups.values(), key=lambda row: row["work_date"], reverse=True)
-
-
-def people_performance_rows(db: Database, date_from: str = "", date_to: str = "") -> list[dict]:
-    conditions = [REPORT_BOOKING_SQL]
-    args = []
-    if date_from:
-        conditions.append("s.start_at >= date(?)"); args.append(date_from)
-    if date_to:
-        conditions.append("s.start_at < date(?, '+1 day')"); args.append(date_to)
-    join = "JOIN" if date_from or date_to else "LEFT JOIN"
-    rows = db.rows(f"""WITH facts AS (
-        SELECT r.source_user_id, substr(s.start_at, 1, 10) work_date,
-            {BOOKING_KIND_SQL} kind, {ATTENDANCE_OUTCOME_SQL} outcome
-        FROM reportable_shifts s JOIN shift_reservations r ON r.source_shift_id=s.source_shift_id
-        {ATTENDANCE_JOIN_SQL} WHERE {' AND '.join(conditions)}
-    ), totals AS (
-        SELECT source_user_id,
-            SUM(kind IS 'booked') reserved_count, SUM(kind IS 'canceled') canceled_count,
-            COUNT(DISTINCT CASE WHEN kind='booked' THEN work_date END) reserved_days,
-            SUM(outcome IS 'present') attended_count, SUM(outcome IS 'absent') absent_count
-        FROM facts GROUP BY source_user_id
-    )
-    SELECT u.source_user_id,u.name,u.mobile,u.employee_code,
-        COALESCE(f.reserved_days,0) reserved_days,
-        COALESCE(f.reserved_count,0) reserved_count, COALESCE(f.canceled_count,0) canceled_count,
-        COALESCE(f.attended_count,0) attended_count, COALESCE(f.absent_count,0) absent_count
-    FROM users u {join} totals f ON f.source_user_id=u.source_user_id""", args)
-    for row in rows:
-        booked = row["reserved_count"]
-        row["absence_rate"] = round(100 * row["absent_count"] / booked, 1) if booked else None
-    rows.sort(key=lambda row: (
-        row["absence_rate"] is None,
-        -(row["absence_rate"] or 0),
-        -int(row["reserved_count"] or 0),
-        str(row["name"] or ""),
-        str(row["source_user_id"] or ""),
-    ))
-    return rows
 
 
 def attendance_audit_source(date_from: str, date_to: str) -> tuple[str, list]:
@@ -1080,6 +1044,17 @@ class Handler(BaseHTTPRequestHandler):
                 actions=link(with_query(WARNING_PATH, fields), "Attendance warnings"),
                 note="A pending record counts as absent when its source was captured after shift end.",
             ))
+        if path == ANALYTICS_PATH:
+            today = datetime.now(TEHRAN).date()
+            date_from = query.get("date_from", [(today - timedelta(days=27)).isoformat()])[0]
+            date_to = query.get("date_to", [today.isoformat()])[0]
+            dimension = query.get("dimension", ["day"])[0]
+            try:
+                date_from, date_to = validate_range(date_from, date_to)
+            except ValueError:
+                date_from, date_to = (today - timedelta(days=27)).isoformat(), today.isoformat()
+            rows, summary = attendance_distribution(self.db, date_from, date_to, dimension)
+            return self.send_body(analytics_page({"date_from": date_from, "date_to": date_to, "dimension": dimension}, rows, summary))
         if path == "/attendance-audit":
             date_from = query.get("date_from", [""])[0]; date_to = query.get("date_to", [""])[0]
             source, params = attendance_audit_source(date_from, date_to)

@@ -13,6 +13,7 @@ NAVIGATION = (
     )),
     ("Reports", (
         ("/hr-analytics", "HR analytics", "chart-no-axes-column-increasing"),
+        ("/attendance-analytics", "Attendance analytics", "chart-no-axes-column-increasing"),
         ("/shift-performance", "Shift performance", "chart-column"),
         ("/performance", "People performance", "users-round"), ("/attendance-audit", "Attendance audit", "clipboard-check"),
         ("/attendance-warnings", "Attendance warnings", "bell-ring"),

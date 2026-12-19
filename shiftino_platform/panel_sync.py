@@ -141,6 +141,10 @@ class PanelSync:
         if not batch:
             return None
         run = batch[0]
+        check = self.db.rows("""SELECT date_from,date_to,follow_up_count,new_recipient_count,
+            tomorrow_open_shift_count,tomorrow_open_slot_count
+            FROM attendance_warning_checks WHERE run_id=?""", (run["id"],))
+        run["warning_check"] = check[0] if check else None
         run["steps"] = self.db.rows(
             f"SELECT {RUN_COLUMNS} FROM sync_runs WHERE batch_id=? AND id<>? ORDER BY id",
             (run.pop("batch_id"), run["id"]),
@@ -239,10 +243,28 @@ class PanelSync:
                 )
                 states = {step["status"] for step in steps}
                 status = "succeeded" if states == {"succeeded"} else "failed" if states == {"failed"} else "partial"
+                play_alert = False
+                warning_error = None
+                if states & {"succeeded", "partial"}:
+                    try:
+                        from .warnings import check_attendance_warnings
+
+                        play_alert = check_attendance_warnings(db, run_id)
+                    except Exception as exc:
+                        warning_error = f"Attendance warning check failed: {exc}"
+                        status = "partial"
                 db.finish_run(
                     run_id, status, *(sum(step[key] for step in steps) for key in ("pages_read", "rows_read", "rows_written")),
-                    error="Review each source below." if status != "succeeded" else None,
+                    error=warning_error or ("Review each source below." if status != "succeeded" else None),
+                    error_code="WARNING_CHECK_FAILED" if warning_error else None,
                 )
+                if play_alert and os.name == "nt":
+                    import winsound
+
+                    try:
+                        winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+                    except RuntimeError:
+                        pass
         except Exception as exc:
             self.db.finish_run(run_id, "failed", 0, 0, 0, str(exc), "UPDATE_FAILED")
 
@@ -265,11 +287,12 @@ class PanelSync:
             return
         message = None
         if stats["unmatched_shifts"] or stats["invalid_rows"] or stats["ambiguous_shifts"]:
-            message = (
-                f'{stats["unmatched_shifts"]} rows needed a workbook shift record. '
-                f'{stats["invalid_rows"]} invalid and {stats["ambiguous_shifts"]} ambiguous rows were skipped. '
-                'See Data quality for details.'
-            )
+            details = [f'Imported {stats["reservations"]} reservations.']
+            if stats["unmatched_shifts"]:
+                details.append(f'Created {stats["unmatched_shifts"]} missing shift records from the workbook.')
+            if stats["invalid_rows"] or stats["ambiguous_shifts"]:
+                details.append(f'Skipped {stats["invalid_rows"]} invalid and {stats["ambiguous_shifts"]} ambiguous rows.')
+            message = " ".join([*details, "See Data quality for details."])
         elif not stats["attendance"] and stats["rows"]:
             message = "Reservations were imported. The workbook has no attendance statuses in this range."
         attempted = stats["rows"] + stats["invalid_rows"] + stats["ambiguous_shifts"] + stats["canceled_shift_rows"]

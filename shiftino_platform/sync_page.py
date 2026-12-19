@@ -76,6 +76,37 @@ const names = {shifts: 'Shift capacity', shift_reservations: 'Reservations', use
 const labels = {running: 'Running', succeeded: 'Updated', partial: 'Updated with issues', failed: 'Failed'};
 let statusTimer;
 let pollVersion = 0;
+let alertedRunId = null;
+
+function alertWarningCheck(run) {
+    const check = run?.warning_check;
+    if (!check || alertedRunId === run.id || (!check.follow_up_count && !check.new_recipient_count && !check.tomorrow_open_shift_count)) return;
+    alertedRunId = run.id;
+    const parts = [];
+    if (check.follow_up_count) parts.push(`${check.follow_up_count} warning follow-up${check.follow_up_count === 1 ? '' : 's'} reached the threshold`);
+    if (check.new_recipient_count) parts.push(`${check.new_recipient_count} new warning recipient${check.new_recipient_count === 1 ? '' : 's'} are available`);
+    if (check.tomorrow_open_shift_count) parts.push(`${check.tomorrow_open_shift_count} shift${check.tomorrow_open_shift_count === 1 ? '' : 's'} tomorrow have ${check.tomorrow_open_slot_count} open slot${check.tomorrow_open_slot_count === 1 ? '' : 's'}`);
+    const message = parts.join('. ');
+    try {
+        if ('Notification' in window) {
+            if (Notification.permission === 'granted') new Notification('Shiftino warning review', {body: message});
+            else if (Notification.permission === 'default') Notification.requestPermission().then(permission => {
+                if (permission === 'granted') new Notification('Shiftino warning review', {body: message});
+            });
+        }
+    } catch {}
+    try {
+        const context = new AudioContext();
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        oscillator.frequency.value = 880;
+        gain.gain.setValueAtTime(0.12, context.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.45);
+        oscillator.connect(gain).connect(context.destination);
+        oscillator.start();
+        oscillator.stop(context.currentTime + 0.45);
+    } catch {}
+}
 
 function setError(message) {
     formError.textContent = message;
@@ -145,6 +176,7 @@ async function poll(runId) {
         if (version !== pollVersion) return;
         if (!response.ok) throw Error(data.error);
         renderRun(data.run);
+        if (data.run?.status !== 'running') alertWarningCheck(data.run);
         const update = data.last_data_update;
         const lastUpdate = document.querySelector('#last-data-update');
         if (update && lastUpdate && lastUpdate.querySelector('time')?.dateTime !== update.datetime) {

@@ -14,6 +14,7 @@ from openpyxl import load_workbook
 
 from .db import Database, now
 from .keys import mobile_for_sms
+from .people_performance import people_performance_rows
 from .sms_recipients import SMS_TEST_CONTACT, with_test_recipient
 from .sources import CdpClient
 from .panel_sync import validate_range
@@ -233,6 +234,29 @@ def prepare_warning_batch(db: Database, settings: WarningSettings, people: list[
         return batch
 
 
+def check_attendance_warnings(db: Database, run_id: int) -> bool:
+    settings = warning_settings({})
+    as_of = datetime.now(TEHRAN).isoformat(sep=" ", timespec="seconds")
+    from .attendance_analytics import tomorrow_capacity_alert
+    tomorrow = tomorrow_capacity_alert(db, datetime.now(TEHRAN).date())
+    with db.transaction() as conn:
+        follow_up = sum(needs_warning_review(row) for row in monitoring_recipients(db, as_of))
+        people = people_performance_rows(db, settings.date_from, settings.date_to)
+        candidates, _ = warning_candidates(people, settings)
+        new_recipients = warning_send_states(db, candidates).count("To send")
+        conn.execute("""INSERT INTO attendance_warning_checks
+            (run_id,date_from,date_to,follow_up_count,new_recipient_count,tomorrow_open_shift_count,tomorrow_open_slot_count)
+            VALUES (?,?,?,?,?,?,?)""",
+            (run_id, settings.date_from, settings.date_to, follow_up, new_recipients,
+             tomorrow["shift_count"], tomorrow["open_slots"]))
+    return bool(follow_up or new_recipients or tomorrow["shift_count"])
+
+
+def needs_warning_review(row: dict) -> bool:
+    return (row["absences_left"] == 0 and row["is_active"] == 1
+            and row["account_status"] not in {"manual_inactive", "verified_inactive"})
+
+
 def update_warning_message(db: Database, batch_id: int, fields: dict) -> None:
     with db.transaction(immediate=True) as conn:
         batch = conn.execute("""SELECT date_from, date_to, EXISTS (
@@ -436,10 +460,11 @@ FOLLOW_UP_COUNTS = """SELECT recipient_id, mobile, COUNT(*) AS booked_after, SUM
 def monitoring_recipients(db: Database, as_of: str) -> list[dict]:
     rows = db.rows(WARNING_SHIFT_OUTCOMES_SQL + ", counts AS (" + FOLLOW_UP_COUNTS + """)
         SELECT w.rowid AS recipient_id,w.batch_id,w.name,w.employee_code,w.mobile,w.sent_at,w.account_status,
-               b.additional_absences,COALESCE(c.booked_after,0) AS booked_after,COALESCE(c.present_after,0) AS present_after,
+               b.additional_absences,u.is_active,COALESCE(c.booked_after,0) AS booked_after,COALESCE(c.present_after,0) AS present_after,
                COALESCE(c.absent_after,0) AS absent_after,COALESCE(c.unresolved_after,0) AS unresolved_after,
                CASE WHEN n.id IS NULL THEN NULL WHEN n.sent_at IS NULL THEN 'Pending' ELSE 'Sent' END AS notice_status
         FROM warning_recipients w JOIN warning_batches b ON b.id=w.batch_id
+        LEFT JOIN users u ON u.source_user_id=w.source_user_id
         LEFT JOIN counts c ON c.recipient_id=w.rowid
         LEFT JOIN deactivation_notices n ON n.mobile=report_mobile_for_sms(w.mobile) AND n.closed=0
         WHERE w.sent_at IS NOT NULL ORDER BY w.sent_at DESC,w.rowid DESC""", (None,None,as_of))

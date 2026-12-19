@@ -9,6 +9,7 @@ import time
 import urllib.request
 from urllib.parse import urlsplit
 from dataclasses import dataclass
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
@@ -560,7 +561,9 @@ class CdpClient:
             rows = read_directory(self.user_export(32 * 1024 * 1024))
             return [{"page": 1, "request_url": self.origin + "/admin/users/export",
                      "data": rows, "raw_payload": rows, "source_complete": True}]
-        if source_key in {"shifts", "attendance"}:
+        if source_key == "shifts":
+            return self._shift_pages(params)
+        if source_key == "attendance":
             expression = self._paged_expression(source_key, params)
         elif source_key == "user_groups":
             expression = self._groups_expression(params)
@@ -572,6 +575,48 @@ class CdpClient:
         for page in value:
             page["retry_count"] = retries
         return value
+
+    def _shift_pages(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        def read(filters: dict[str, Any], retry_leaf: bool = True) -> tuple[list[dict[str, Any]], set[str]]:
+            pages, retries = self._eval(self._paged_expression("shifts", filters))
+            rows = flatten_pages(pages)
+            shift_ids = [
+                str(next((row[key] for key in ("id", "uuid", "shift_id") if row.get(key) is not None), ""))
+                for row in rows if isinstance(row, dict)
+            ]
+            roots = [(page.get("props") or {}).get("shifts") for page in pages]
+            totals = [root["total"] for root in roots if isinstance(root, dict) and root.get("total") is not None]
+            unique_ids = set(shift_ids)
+            if (pages and pages[-1].get("source_complete") and all(shift_ids)
+                    and len(rows) == len(unique_ids)
+                    and all(str(total) == str(len(rows)) for total in totals)):
+                for page in pages:
+                    page["retry_count"] = retries
+                return pages, unique_ids
+
+            try:
+                start = date.fromisoformat(filters.get("date_from"))
+                end = date.fromisoformat(filters.get("date_to"))
+            except (TypeError, ValueError):
+                start = end = None
+            if start is not None and start < end:
+                # Shifts sharing a start time can move between pages in the live list.
+                middle = start + (end - start) // 2
+                left, left_ids = read({**filters, "date_to": middle.isoformat()})
+                right, right_ids = read({**filters, "date_from": (middle + timedelta(days=1)).isoformat()})
+                if left_ids.isdisjoint(right_ids):
+                    return left + right, left_ids | right_ids
+                raise SourceError("Shiftino returned the same shifts for separate date ranges. Retry the update.",
+                                  "INCOMPLETE_SOURCE")
+            if retry_leaf:
+                return read(filters, retry_leaf=False)
+            raise SourceError("Shiftino returned duplicate or missing shifts across pages. Retry the update.",
+                              "INCOMPLETE_SOURCE", retries)
+
+        pages, _ = read(params)
+        for number, page in enumerate(pages, 1):
+            page.update(page=number, last_page=len(pages), source_complete=number == len(pages))
+        return pages
 
     def shift_page(self, params: dict[str, Any], page: int, next_url: str | None = None) -> dict[str, Any]:
         # A fresh search uses only the batch filters. Pagination links belong to later pages.
@@ -620,9 +665,18 @@ class CdpClient:
             request.searchParams.set('page',String(page));
             const {{props,url}}=await fetchProps(request);
             const root=props[{json.dumps(preferred)}];
-            const result=readPage(root,page,{json.dumps(preferred)});
+            let result;
+            try {{
+              result=readPage(root,page,{json.dumps(preferred)});
+            }} catch(error) {{
+              if (!single && {json.dumps(source_key == "shifts")}) return '[]';
+              throw error;
+            }}
             if(single) return JSON.stringify([{{page,last_page:result.last,next_url:root.next_page_url ?? null,data:result.rows}}]);
-            if(page>first && result.last!==last) throw Error('Shiftino page count changed during the update');
+            if(page>first && result.last!==last) {{
+              if ({json.dumps(source_key == "shifts")}) return '[]';
+              throw Error('Shiftino page count changed during the update');
+            }}
             last=result.last;
             nextUrl=root.next_page_url;
             out.push({{page,last_page:last,data:result.rows,props,raw_payload:props,request_url:url,request_params:params,source_complete:page===last,payload_type:'inertia'}});

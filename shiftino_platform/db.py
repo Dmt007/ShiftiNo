@@ -150,6 +150,10 @@ class Database:
                 "capacity_plan_value": "INTEGER CHECK (capacity_plan_value >= 0)",
                 "attendance_plan_value": "INTEGER CHECK (attendance_plan_value >= 0)",
             },
+            "attendance_warning_checks": {
+                "tomorrow_open_shift_count": "INTEGER NOT NULL DEFAULT 0",
+                "tomorrow_open_slot_count": "INTEGER NOT NULL DEFAULT 0",
+            },
             "reservation_campaigns": {
                 "budget_tomans": "INTEGER CHECK (budget_tomans > 0)",
             },

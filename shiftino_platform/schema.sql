@@ -21,6 +21,16 @@ CREATE TABLE IF NOT EXISTS sync_runs (
 CREATE INDEX IF NOT EXISTS idx_sync_runs_source_started ON sync_runs(source_key, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sync_runs_batch ON sync_runs(batch_id);
 
+CREATE TABLE IF NOT EXISTS attendance_warning_checks (
+  run_id INTEGER PRIMARY KEY REFERENCES sync_runs(id) ON DELETE CASCADE,
+  date_from TEXT NOT NULL,
+  date_to TEXT NOT NULL,
+  follow_up_count INTEGER NOT NULL,
+  new_recipient_count INTEGER NOT NULL,
+  tomorrow_open_shift_count INTEGER NOT NULL DEFAULT 0,
+  tomorrow_open_slot_count INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS raw_source_snapshots (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   sync_run_id INTEGER NOT NULL REFERENCES sync_runs(id),
