@@ -33,8 +33,9 @@ RUN_COLUMNS = "id,source_key,requested_from,requested_to,status,started_at,finis
 
 def default_range() -> tuple[str, str]:
     today = datetime.now(ZoneInfo("Asia/Tehran")).date()
-    start = today - timedelta(days=(today.weekday() + 2) % 7)
-    return start.isoformat(), (start + timedelta(days=6)).isoformat()
+    # Attendance updates always cover a rolling 30-day window, including today.
+    start = today - timedelta(days=29)
+    return start.isoformat(), today.isoformat()
 
 
 def validate_range(date_from: object, date_to: object) -> tuple[str, str]:

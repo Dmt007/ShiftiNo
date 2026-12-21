@@ -170,6 +170,11 @@ SOFTWARE.
     <path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z"/>
     <path d="M6 9H4.5a1 1 0 0 1 0-5H6"/>
   </symbol>
+  <symbol id="target" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="9"/>
+    <circle cx="12" cy="12" r="5"/>
+    <circle cx="12" cy="12" r="1"/>
+  </symbol>
   <symbol id="menu" viewBox="0 0 24 24">
     <path d="M4 5h16"/>
     <path d="M4 12h16"/>

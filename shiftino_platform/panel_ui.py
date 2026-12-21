@@ -9,7 +9,7 @@ NAVIGATION = (
     ("Workspace", (
         ("/", "Overview", "layout-dashboard"), ("/sync", "Update data", "refresh-cw"),
         ("/plans", "Daily plans", "calendar-days"), ("/shift-opening", "Shift openning", "calendar-plus"),
-        ("/campaigns", "Campaigns", "trophy"), ("/bulk-sms", "Bulk SMS", "message-square"),
+        ("/campaigns", "Campaigns", "trophy"), ("/quests", "Quests", "target"), ("/bulk-sms", "Bulk SMS", "message-square"),
         ("/group-management", "Group management", "users-round"),
     )),
     ("Reports", (

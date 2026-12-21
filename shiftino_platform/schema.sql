@@ -375,6 +375,61 @@ CREATE TABLE IF NOT EXISTS reservation_campaigns (
   CHECK (date_from <= date_to)
 );
 
+CREATE TABLE IF NOT EXISTS quests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  objective TEXT NOT NULL CHECK (objective IN ('engagement','retention','attendance','loyalty')),
+  variant TEXT NOT NULL,
+  audience_definition TEXT NOT NULL DEFAULT '{}',
+  event_type TEXT NOT NULL CHECK (event_type IN ('attendance_confirmed','shift_completed','reservation_confirmed')),
+  target_count INTEGER NOT NULL CHECK (target_count > 0),
+  reward_tomans INTEGER NOT NULL CHECK (reward_tomans > 0),
+  starts_at TEXT NOT NULL,
+  ends_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','scheduled','active','paused','completed','cancelled')),
+  sms_start_template TEXT,
+  sms_progress_template TEXT,
+  sms_completion_template TEXT,
+  progress_mode TEXT NOT NULL DEFAULT 'count' CHECK (progress_mode IN ('count','consecutive')),
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS quest_members (
+  quest_id INTEGER NOT NULL REFERENCES quests(id) ON DELETE CASCADE,
+  source_user_id TEXT NOT NULL,
+  current_progress INTEGER NOT NULL DEFAULT 0 CHECK (current_progress >= 0),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','completed','expired','cancelled')),
+  reward_status TEXT NOT NULL DEFAULT 'not_earned' CHECK (reward_status IN ('not_earned','earned','pending_approval','approved','paid','cancelled','reversed')),
+  reward_tomans INTEGER NOT NULL DEFAULT 0 CHECK (reward_tomans >= 0),
+  snapshot_at TEXT NOT NULL,
+  completed_at TEXT,
+  PRIMARY KEY (quest_id, source_user_id)
+);
+
+CREATE TABLE IF NOT EXISTS quest_progress (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  quest_id INTEGER NOT NULL,
+  source_user_id TEXT NOT NULL,
+  source_event_id TEXT NOT NULL,
+  progress_number INTEGER NOT NULL CHECK (progress_number > 0),
+  created_at TEXT NOT NULL,
+  UNIQUE (quest_id, source_event_id),
+  FOREIGN KEY (quest_id, source_user_id) REFERENCES quest_members(quest_id, source_user_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_quest_members_user ON quest_members(source_user_id, status);
+CREATE INDEX IF NOT EXISTS idx_quest_progress_member ON quest_progress(quest_id, source_user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS quest_sms_dispatches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  quest_id INTEGER NOT NULL REFERENCES quests(id) ON DELETE CASCADE,
+  source_user_id TEXT NOT NULL,
+  stage TEXT NOT NULL CHECK (stage IN ('start','progress','completion')),
+  message TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(quest_id, source_user_id, stage, message)
+);
+
 CREATE TABLE IF NOT EXISTS sync_locks (
   lock_key TEXT PRIMARY KEY,
   source_key TEXT NOT NULL,

@@ -157,6 +157,9 @@ class Database:
             "reservation_campaigns": {
                 "budget_tomans": "INTEGER CHECK (budget_tomans > 0)",
             },
+            "quests": {
+                "progress_mode": "TEXT NOT NULL DEFAULT 'count'",
+            },
             "shifts": {
                 "location_code": "TEXT",
                 "location_name": "TEXT",

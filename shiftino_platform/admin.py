@@ -17,7 +17,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 from zoneinfo import ZoneInfo
 
-from . import bulk_sms, campaigns, first_booking
+from . import bulk_sms, campaigns, first_booking, quests
+from .quest_views import page as quest_page
 from .first_booking_views import page as first_booking_page
 from .campaign_views import render_campaigns
 from .capacity_opening import DEFAULT_PREPAYMENT_TOMANS, PERIOD_NAMES, prepare_opening
@@ -46,6 +47,7 @@ from .warnings import (
 )
 from .group_management import GROUP_NAMES_BY_ID, MAX_UPLOAD, execute_batch as execute_group_management_batch, page as group_management_page, preview_upload
 from .xlsx_export import write_sheet
+from .sms_recipients import SMS_TEST_CONTACT, with_test_recipient
 
 
 WORKBOOK_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -116,16 +118,22 @@ def shift_attendance_counts(db: Database, where: str = "1", args=()) -> dict[str
 
 
 def dashboard(db: Database, *, grain="week", metric="reserve_per_agent") -> dict:
-    metrics = dict(db.rows("SELECT COUNT(*) total, COALESCE(SUM(booked_count),0) reserved, COALESCE(SUM(CASE WHEN is_active=1 THEN MAX(0,total_capacity-booked_count) ELSE 0 END),0) open FROM reportable_shifts")[0])
-    metrics.update(dict(db.rows("SELECT SUM(CASE WHEN is_active=1 THEN 1 ELSE 0 END) active_shifts, SUM(CASE WHEN booked_count>total_capacity THEN 1 ELSE 0 END) over_capacity FROM reportable_shifts")[0]))
-    attendance_by_shift = shift_attendance_counts(db)
+    today = datetime.now(TEHRAN).date()
+    latest_stored = db.scalar("SELECT MAX(date(start_at)) FROM reportable_shifts")
+    if latest_stored and latest_stored < (today - timedelta(days=29)).isoformat():
+        today = date.fromisoformat(latest_stored)
+    period_start = today - timedelta(days=29)
+    date_filter = "date(start_at)>=date(?) AND date(start_at)<=date(?)"
+    metrics = dict(db.rows(f"SELECT COUNT(*) total, COALESCE(SUM(booked_count),0) reserved, COALESCE(SUM(CASE WHEN is_active=1 THEN MAX(0,total_capacity-booked_count) ELSE 0 END),0) open FROM reportable_shifts WHERE {date_filter}", (period_start.isoformat(), today.isoformat()))[0])
+    metrics.update(dict(db.rows(f"SELECT SUM(CASE WHEN is_active=1 THEN 1 ELSE 0 END) active_shifts, SUM(CASE WHEN booked_count>total_capacity THEN 1 ELSE 0 END) over_capacity FROM reportable_shifts WHERE {date_filter}", (period_start.isoformat(), today.isoformat()))[0]))
+    attendance_by_shift = shift_attendance_counts(db, date_filter, (period_start.isoformat(), today.isoformat()))
     metrics["present"] = sum(row["present_count"] for row in attendance_by_shift.values())
     metrics["absent"] = sum(row["absent_count"] for row in attendance_by_shift.values())
     runs = db.rows("SELECT source_key,status,finished_at,rows_written,retry_count,error_message FROM sync_runs ORDER BY started_at DESC LIMIT 8")
     grouped = {}
     for shift in db.rows(f"""SELECT s.source_shift_id,substr(s.start_at, 1, 10) work_date,s.task_name,
         {SHIFT_LOCATION_SQL} location,s.total_capacity,s.booked_count,s.is_active,{SHIFT_PERIOD_SQL} shift_name
-        FROM reportable_shifts s"""):
+        FROM reportable_shifts s WHERE date(s.start_at)>=date(?) AND date(s.start_at)<=date(?)""", (period_start.isoformat(), today.isoformat())):
         work_date = shift["work_date"]
         shift_name = shift["shift_name"]
         location = shift["location"]
@@ -139,7 +147,7 @@ def dashboard(db: Database, *, grain="week", metric="reserve_per_agent") -> dict
     for key, group in grouped.items():
         normalized = plan_key(*key)
         present_by_plan[normalized] = present_by_plan.get(normalized, 0) + group["attendance_count"]
-    targets = {key: target for key, target in plan_targets(db).items() if target}
+    targets = {key: target for key, target in plan_targets(db).items() if target and period_start.isoformat() <= key[0] <= today.isoformat()}
     planned = sum(targets.values())
     present = sum(present_by_plan.get(key, 0) for key in targets)
     metrics["attendance_rate"] = round(100 * present / planned, 1) if planned else None
@@ -147,6 +155,8 @@ def dashboard(db: Database, *, grain="week", metric="reserve_per_agent") -> dict
     issues = db.rows("SELECT severity,rule_code,entity_type,entity_key,created_at FROM data_quality_issues WHERE resolved_at IS NULL ORDER BY id DESC LIMIT 10")
     metrics["operator_kpis"] = operator_kpis(db, grain=grain)
     metrics["operator_kpis"]["trend_metric"] = metric if metric in {"wau", "mau", "reserve_per_agent", "sah", "sah_per_agent", "ala", "churn_rate", "top_10_share"} else "reserve_per_agent"
+    metrics["period_start"] = period_start.isoformat()
+    metrics["period_end"] = today.isoformat()
     return {"metrics": metrics, "runs": runs, "latest": latest, "issues": issues}
 
 
@@ -821,6 +831,39 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", with_query(campaigns.PATH, {"campaign": campaign}))
             self.end_headers()
             return
+        if parsed.path == "/api/quests":
+            try:
+                form = self.read_update_fields()
+                quest_id = quests.create(self.db, form)
+                if form.get("snapshot", "1") == "1":
+                    quests.snapshot_audience(self.db, quest_id, group_id=form.get("group_id") or None,
+                                             active_only=form.get("active_only", "1") == "1")
+                if form.get("activate") == "1":
+                    quests.activate(self.db, quest_id)
+                return self.send_json({"id": quest_id}, 201)
+            except (OSError, ValueError) as exc:
+                return self.send_json({"error": str(exc)}, 400)
+        if parsed.path == "/quests":
+            try:
+                form = {key: values[0] for key, values in parse_qs(self.read_request_text(), keep_blank_values=True).items()}
+                quest_id = quests.create(self.db, form)
+                quests.snapshot_audience(self.db, quest_id, group_id=form.get("group_id") or None,
+                                         active_only=form.get("active_only", "1") == "1")
+                quests.activate(self.db, quest_id)
+                self.send_response(303)
+                self.send_header("Location", "/quests")
+                self.end_headers()
+            except (OSError, ValueError) as exc:
+                return self.send_body(quest_page(quests.list_quests(self.db), str(exc), self.db.rows("SELECT source_group_id,name FROM user_groups ORDER BY name")), 400)
+            return
+        if parsed.path == "/api/quests/activate":
+            try:
+                form = self.read_update_fields()
+                quest_id = sqlite_id(str(form.get("quest", "")), "Choose a quest.")
+                quests.activate(self.db, quest_id)
+                return self.send_json({"activated": True})
+            except (OSError, ValueError) as exc:
+                return self.send_json({"error": str(exc)}, 400)
         if parsed.path == bulk_sms.NOTICE_GENDER_PATH:
             try:
                 form = parse_qs(self.read_request_text())
@@ -1063,6 +1106,43 @@ class Handler(BaseHTTPRequestHandler):
             return self.first_booking_request(query)
         if path == campaigns.PATH:
             return self.serve_campaigns(query)
+        if path == "/quests":
+            selected = None
+            member_rows = sms_rows = None
+            if query.get("quest"):
+                try:
+                    selected_id = sqlite_id(query["quest"][0], "Choose a quest.")
+                    selected = next((row for row in quests.list_quests(self.db) if row["id"] == selected_id), None)
+                    if selected:
+                        member_rows = quests.members(self.db, selected_id)
+                        sms_rows = quests.sms_rows(self.db, selected_id)
+                except ValueError:
+                    selected = None
+            return self.send_body(quest_page(quests.list_quests(self.db), groups=self.db.rows("SELECT source_group_id,name FROM user_groups ORDER BY name"), selected=selected, member_rows=member_rows, sms_rows=sms_rows))
+        if path == "/api/quests":
+            return self.send_json({"quests": quests.list_quests(self.db)})
+        if path == "/api/quests/audience-preview":
+            definition = {key: values[0] for key, values in query.items()}
+            return self.send_json({"count": len(quests.audience_preview(self.db, definition))})
+        if path == "/api/quest-members":
+            try:
+                quest_id = sqlite_id(query.get("quest", [""])[0], "Choose a quest.")
+            except ValueError as exc:
+                return self.send_json({"error": str(exc)}, 400)
+            return self.send_json({"members": quests.members(self.db, quest_id)})
+        if path == "/api/quests/export-sms":
+            try:
+                quest_id = sqlite_id(query.get("quest", [""])[0], "Choose a quest.")
+                rows = quests.sms_rows(self.db, quest_id)
+                workbook = Workbook()
+                sheet = workbook.active
+                sheet.title = "SMS"
+                export_rows = [{"mobile": row["mobile"], "name": row["name"], "message": row["message"], "stage": row["stage"]} for row in rows]
+                write_sheet(sheet, {"mobile":"mobile", "name":"Name", "message":"message", "stage":"stage"},
+                            with_test_recipient(export_rows, {**SMS_TEST_CONTACT, "message": "Quest test SMS", "stage": "test"}))
+                return self.send_workbook(workbook, f"quest-sms-{quest_id}", {"quest": quest_id, "rows": len(export_rows), "test_sms": True})
+            except ValueError as exc:
+                return self.send_json({"error": str(exc)}, 400)
         if path == campaigns.EXPORT:
             return self.export_campaign(query)
         if path == "/shift-opening":
@@ -1166,13 +1246,13 @@ class Handler(BaseHTTPRequestHandler):
             ))
         if path == ANALYTICS_PATH:
             today = datetime.now(TEHRAN).date()
-            date_from = query.get("date_from", [(today - timedelta(days=27)).isoformat()])[0]
+            date_from = query.get("date_from", [(today - timedelta(days=29)).isoformat()])[0]
             date_to = query.get("date_to", [today.isoformat()])[0]
             dimension = query.get("dimension", ["day"])[0]
             try:
                 date_from, date_to = validate_range(date_from, date_to)
             except ValueError:
-                date_from, date_to = (today - timedelta(days=27)).isoformat(), today.isoformat()
+                date_from, date_to = (today - timedelta(days=29)).isoformat(), today.isoformat()
             rows, summary = attendance_distribution(self.db, date_from, date_to, dimension)
             return self.send_body(analytics_page({"date_from": date_from, "date_to": date_to, "dimension": dimension}, rows, summary))
         if path == "/attendance-audit":

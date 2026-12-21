@@ -29,6 +29,7 @@ def overview(data: dict) -> str:
     m = data["metrics"]
     k = m["operator_kpis"]
     attendance_rate = m["attendance_rate"]
+    period = f'{m["period_start"]} – {m["period_end"]}'
     indicators = stats((
         ("Stored shifts", m["total"], ""),
         ("Active shifts", m["active_shifts"] or 0, ""),
@@ -94,7 +95,7 @@ def overview(data: dict) -> str:
         + '</p>' + f'<div class="overview-capacity">{capacity}</div>'
         + f'<div class="dashboard-split">{runs}{issues}</div>' + exports
     )
-    return layout("/", "Operations overview", "Shift capacity, bookings and attendance across the stored data.", content,
+    return layout("/", "Operations overview", f"Shift capacity, bookings and attendance from {period}.", content,
                   actions=link("/sync", "Update data", primary=True))
 
 

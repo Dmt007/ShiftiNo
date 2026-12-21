@@ -12,6 +12,8 @@ from .locations import known_location
 from .report_dimensions import counts_as_booked
 from .sources import SourceError, flatten_pages
 from .user_directory import import_directory
+from .quests import _apply_event_connection
+from .quests import _apply_event_connection
 
 
 PENDING_PAYMENT_STATUSES = {"pending_payment", "در انتظار پرداخت"}
@@ -381,6 +383,12 @@ def sync_attendance(db: Database, client: Any, params: dict[str, Any] | None = N
                     db.conn.execute("DELETE FROM attendance_events WHERE source_user_id=? AND source_shift_id=?", (str(uid), str(shift_id)))
                 db.conn.execute("""INSERT INTO attendance_events(source_event_id,source_user_id,source_shift_id,event_type,event_at,status,observed_at,sync_run_id,source_payload,shift_key,shift_core_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)
                   ON CONFLICT(source_event_id) DO UPDATE SET source_user_id=excluded.source_user_id,source_shift_id=excluded.source_shift_id,event_type=excluded.event_type,event_at=excluded.event_at,status=excluded.status,observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload,shift_key=excluded.shift_key,shift_core_key=excluded.shift_core_key""", (str(eid), str(uid), str(shift_id) if shift_id else None, event_type, str(event_at), first(item, "attendance_status", "status"), now(), run_id, dumps(item), attendance_shift_key, attendance_core_key))
+                _apply_event_connection(db.conn, source_event_id=str(eid), source_user_id=str(uid),
+                                        event_type="attendance_confirmed", event_at=str(event_at),
+                                        status=first(item, "attendance_status", "status"))
+                if first(item, "attendance_status", "status") in {"present", "present_full", "present_partial"}:
+                    _apply_event_connection(db.conn, source_event_id=f"completed:{eid}", source_user_id=str(uid),
+                                            event_type="shift_completed", event_at=str(event_at), status="completed")
                 if shift_id:
                     rid = first(item, "reservation_id", "booking_id", "id") or stable_id("reservation", [shift_id, uid])
                     db.conn.execute("""INSERT INTO shift_reservations(source_reservation_id,source_shift_id,source_user_id,status,reserved_at,canceled_at,observed_at,sync_run_id,source_payload,shift_key,shift_core_key)
@@ -457,6 +465,9 @@ def sync_reservations(db: Database, client: Any, params: dict[str, Any] | None =
             if not dry_run:
                 db.conn.execute("""INSERT INTO shift_reservations(source_reservation_id,source_shift_id,source_user_id,status,reserved_at,canceled_at,observed_at,sync_run_id,source_payload,shift_key,shift_core_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)
                   ON CONFLICT(source_shift_id,source_user_id) DO UPDATE SET source_reservation_id=excluded.source_reservation_id,status=excluded.status,reserved_at=excluded.reserved_at,canceled_at=excluded.canceled_at,observed_at=excluded.observed_at,sync_run_id=excluded.sync_run_id,source_payload=excluded.source_payload,shift_key=excluded.shift_key,shift_core_key=excluded.shift_core_key""", (str(rid), sid, uid, status, first(item, "reserved_at", "created_at"), canceled_at, now(), run_id, dumps(payload), reservation_shift_key, reservation_core_key))
+                if counts_as_booked(status):
+                    _apply_event_connection(db.conn, source_event_id=f"reservation:{rid}", source_user_id=uid,
+                                            event_type="reservation_confirmed", event_at=str(first(item, "reserved_at", "created_at", default=now())), status=status)
         run_started_at = db.scalar("SELECT started_at FROM sync_runs WHERE id=?", (run_id,))
         for sid in map(str, params.get("shift_ids", [])):
             shift = db.conn.execute(

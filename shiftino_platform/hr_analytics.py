@@ -38,7 +38,7 @@ class HrReport:
 def report_dates(view: str, today: date) -> tuple[str, str]:
     if view == "staffing":
         return today.isoformat(), (today + timedelta(days=13)).isoformat()
-    return (today - timedelta(days=27)).isoformat(), today.isoformat()
+    return (today - timedelta(days=29)).isoformat(), today.isoformat()
 
 
 def _percent(numerator: int, denominator: int) -> float | None:
