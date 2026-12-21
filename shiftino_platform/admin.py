@@ -424,12 +424,17 @@ class Handler(BaseHTTPRequestHandler):
             super().handle_one_request()
         except Exception:
             details = traceback.format_exc()
-            log_path = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().with_name("shiftino_panel_error.log")
-            try:
-                with log_path.open("a", encoding="utf-8") as log:
-                    log.write(details + "\n")
-            except OSError:
-                pass
+            executable_directory = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+            log_paths = (executable_directory / "shiftino_panel_error.log",
+                         Path.cwd() / "shiftino_panel_error.log",
+                         Path(os.environ.get("TEMP", ".")) / "shiftino_panel_error.log")
+            for log_path in log_paths:
+                try:
+                    with log_path.open("a", encoding="utf-8") as log:
+                        log.write(details + "\n")
+                    break
+                except OSError:
+                    continue
             try:
                 self.send_error(500, "Shiftino panel request failed")
             except Exception:
