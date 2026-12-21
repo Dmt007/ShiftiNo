@@ -997,6 +997,16 @@ class Handler(BaseHTTPRequestHandler):
         query = {key: values[0] for key, values in parse_qs(parsed.query).items()}
         if parsed.path == WARNING_PATH:
             return self.post_warning_report()
+        if parsed.path == "/api/sync/cancel":
+            raw_id = query.get("id", "")
+            try:
+                run_id = sqlite_id(raw_id, "Invalid update ID.") if raw_id else None
+                canceled = PanelSync(self.db).cancel(run_id)
+            except ValueError as exc:
+                return self.send_json({"error": str(exc)}, 400)
+            if canceled is None:
+                return self.send_json({"error": "No update is currently running."}, 409)
+            return self.send_json({"ok": True, "run_id": canceled, "message": "Stopping update."})
         if parsed.path == "/api/import-shift-range":
             return self.start_range_update(query)
         if parsed.path == "/api/group-management/preview":

@@ -23,7 +23,8 @@ def sync_page(date_from: str, date_to: str) -> str:
   <input id="workbook" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
   <p>Live updates download the attendance workbook from Shiftino. Choose a file to use it for attendance, or clear the live sources to import it by itself.</p>
 </div>
-<button class="primary" type="submit" id="start-update">Start update</button>
+<div class="update-actions"><button class="primary" type="submit" id="start-update">Start update</button>
+<button class="danger" type="button" id="cancel-update" hidden>Stop update</button></div>
 <p id="update-error" role="alert" hidden></p>
 </form></section>
 <section class="panel surface" aria-labelledby="run-heading"><h2 id="run-heading">Update status</h2>
@@ -51,6 +52,7 @@ SYNC_STYLE = """
 .workbook{margin:17px 0}.workbook>label{display:flex;justify-content:space-between;margin-bottom:6px}.workbook span{color:var(--muted);font-weight:400}
 .workbook p{margin-top:6px}
 #update-error{color:var(--bad);font-size:13px;margin:10px 0 0}
+#cancel-update{border-color:var(--bad);color:var(--bad);background:transparent}.update-actions{display:flex;gap:8px;flex-wrap:wrap}
 #run-summary{min-height:1.45em}#run-steps{list-style:none;margin:12px 0 0;padding:0}
 .notification-test{display:flex;align-items:center;gap:10px;margin:12px 0 2px}.notification-test button{padding:7px 10px;font-size:12px}.notification-test span{color:var(--muted);font-size:12px}.app-notification{margin:0 0 12px;padding:10px 12px;border:1px solid var(--accent-border);border-radius:8px;background:var(--accent-tint);color:var(--ink);font-size:13px;font-weight:650}.app-notification[hidden]{display:none}
 #run-steps li{padding:10px 0;border-top:1px solid var(--line);font-size:13px}
@@ -67,6 +69,7 @@ SYNC_STYLE = """
 SYNC_SCRIPT = """
 const form = document.querySelector('#update-form');
 const submit = document.querySelector('#start-update');
+const cancel = document.querySelector('#cancel-update');
 const formError = document.querySelector('#update-error');
 const runSummary = document.querySelector('#run-summary');
 const steps = document.querySelector('#run-steps');
@@ -83,6 +86,7 @@ let statusTimer;
 let pollVersion = 0;
 let alertedRunId = null;
 let appNotificationTimer;
+let activeRunId = null;
 
 function showAppNotification(title, message) {
     appNotification.textContent = `${title} ? ${message}`;
@@ -157,10 +161,14 @@ async function checkConnection() {
 
 function renderRun(run) {
     const running = run?.status === 'running';
+    activeRunId = running ? run.id : null;
     submit.disabled = running;
+    cancel.hidden = !running;
+    cancel.disabled = Boolean(run?.cancel_requested);
+    cancel.textContent = run?.cancel_requested ? 'Stopping...' : 'Stop update';
     submit.textContent = running ? 'Update running…' : 'Start update';
     runSummary.textContent = run
-        ? `${labels[run.status] || run.status} · ${run.requested_from} to ${run.requested_to}${
+        ? `${run.error_code === 'CANCELED' ? 'Stopped' : (labels[run.status] || run.status)} · ${run.requested_from} to ${run.requested_to}${
             running && run.error_message ? ` · ${run.error_message}` : ''}`
         : 'No updates yet.';
     steps.replaceChildren();
@@ -257,6 +265,20 @@ form.addEventListener('submit', async event => {
     } catch (error) {
         setError(error.message || 'Could not start the update.');
         await poll();
+    }
+});
+
+cancel.addEventListener('click', async () => {
+    if (!activeRunId) return;
+    cancel.disabled = true;
+    cancel.textContent = 'Stopping...';
+    try {
+        const {response, data} = await request('/api/sync/cancel?id=' + encodeURIComponent(activeRunId), {method: 'POST'});
+        if (!response.ok) throw Error(data.error || 'Could not stop the update.');
+        await poll(data.run_id);
+    } catch (error) {
+        cancel.disabled = false;
+        setError(error.message || 'Could not stop the update.');
     }
 });
 

@@ -28,7 +28,7 @@ SOURCES = {
 }
 LIVE_SOURCES = ("shifts", "shift_reservations", ATTENDANCE_WORKBOOK, "user_groups", "user_directory")
 MAX_WORKBOOK_SIZE = 32 * 1024 * 1024
-RUN_COLUMNS = "id,source_key,requested_from,requested_to,status,started_at,finished_at,rows_written,error_code,error_message"
+RUN_COLUMNS = "id,source_key,requested_from,requested_to,status,started_at,finished_at,rows_written,error_code,error_message,cancel_requested"
 
 
 def default_range() -> tuple[str, str]:
@@ -182,6 +182,45 @@ class PanelSync:
             raise
         return run_id
 
+    def cancel(self, run_id: int | None = None) -> int | None:
+        """Request a cooperative stop for the current panel update."""
+
+        with self.db.transaction() as conn:
+            if run_id is None:
+                row = conn.execute(
+                    "SELECT id FROM sync_runs WHERE source_key=? AND status='running' ORDER BY id DESC LIMIT 1",
+                    (PANEL_UPDATE,),
+                ).fetchone()
+                if not row:
+                    return None
+                run_id = int(row[0])
+            cursor = conn.execute(
+                """UPDATE sync_runs
+                   SET cancel_requested=1,error_code='CANCEL_REQUESTED',
+                       error_message='Stopping update after the current request.'
+                   WHERE id=? AND source_key=? AND status='running'""",
+                (run_id, PANEL_UPDATE),
+            )
+            if not cursor.rowcount:
+                return None
+            return run_id
+
+    @staticmethod
+    def _cancel_requested(db: Database, run_id: int) -> bool:
+        return bool(db.scalar("SELECT cancel_requested FROM sync_runs WHERE id=?", (run_id,)))
+
+    @staticmethod
+    def _finish_canceled(db: Database, run_id: int) -> None:
+        steps = db.rows(
+            "SELECT pages_read,rows_read,rows_written FROM sync_runs WHERE batch_id=(SELECT batch_id FROM sync_runs WHERE id=?) AND id<>?",
+            (run_id, run_id),
+        )
+        db.finish_run(
+            run_id, "failed",
+            *(sum(int(step[key] or 0) for step in steps) for key in ("pages_read", "rows_read", "rows_written")),
+            error="Update stopped by user.", error_code="CANCELED",
+        )
+
     def _run(
         self, run_id: int, batch: str, date_from: str, date_to: str, sources: tuple[str, ...],
         workbook: bytes | Path | None,
@@ -193,6 +232,9 @@ class PanelSync:
                     with db.transaction() as conn:
                         conn.execute("UPDATE sync_runs SET error_message=? WHERE id=?", (message, run_id))
 
+                if self._cancel_requested(db, run_id):
+                    self._finish_canceled(db, run_id)
+                    return
                 client = CdpClient(on_progress=show_browser_progress)
                 shift_data_ready = True
                 shift_ids = None
@@ -203,6 +245,9 @@ class PanelSync:
                     except SourceError as exc:
                         connection_error = exc
                 for source in sources:
+                    if self._cancel_requested(db, run_id):
+                        self._finish_canceled(db, run_id)
+                        return
                     error = connection_error
                     if not error and source == "shift_reservations" and not shift_data_ready:
                         error = SourceError("Reservations were skipped because the shift update was incomplete.", "SHIFTS_INCOMPLETE")
@@ -237,7 +282,13 @@ class PanelSync:
                                 )
                             ]
                 if workbook is not None:
+                    if self._cancel_requested(db, run_id):
+                        self._finish_canceled(db, run_id)
+                        return
                     self._import_workbook(db, batch, date_from, date_to, workbook)
+                if self._cancel_requested(db, run_id):
+                    self._finish_canceled(db, run_id)
+                    return
                 steps = db.rows(
                     "SELECT status,pages_read,rows_read,rows_written FROM sync_runs WHERE batch_id=? AND id<>?",
                     (batch, run_id),

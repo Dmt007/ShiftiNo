@@ -16,6 +16,7 @@ from openpyxl import Workbook
 from shiftino_platform import cli, scheduler
 from shiftino_platform.admin import Handler
 from shiftino_platform.db import Database
+from shiftino_platform.panel_sync import PANEL_UPDATE, PanelSync
 from shiftino_platform.xlsx_export import write_sheet
 
 
@@ -40,6 +41,18 @@ class PanelReliabilityTests(TestCase):
         before = self.db.conn.total_changes
         self.db.init()
         self.assertEqual(self.db.conn.total_changes, before)
+
+    def test_running_update_can_be_stopped_cooperatively(self):
+        with TemporaryDirectory() as directory, closing(Database(Path(directory) / "test.db")) as db:
+            db.init()
+            run_id = db.create_run(PANEL_UPDATE, "batch", "2026-12-01", "2026-12-02")
+            panel = PanelSync(db)
+            self.assertEqual(panel.cancel(run_id), run_id)
+            self.assertEqual(db.scalar("SELECT cancel_requested FROM sync_runs WHERE id=?", (run_id,)), 1)
+            panel._run(run_id, "batch", "2026-12-01", "2026-12-02", (), None)
+            run = panel.status(run_id)
+            self.assertEqual((run["status"], run["error_code"], run["error_message"]),
+                             ("failed", "CANCELED", "Update stopped by user."))
 
     def test_scheduler_runs_sources_in_order_at_first_start(self):
         run = []
@@ -113,6 +126,24 @@ class PanelReliabilityTests(TestCase):
                     error.exception.close()
                 with urlopen(base + "/api/export/plans.xlsx", timeout=4) as response:
                     self.assertEqual(response.headers["Cache-Control"], "no-store")
+            finally:
+                server.shutdown()
+                thread.join(timeout=4)
+
+    def test_sync_cancel_endpoint_marks_the_active_run(self):
+        class FixtureHandler(Handler):
+            db = self.db
+
+        run_id = self.db.create_run(PANEL_UPDATE, "batch", "2026-12-01", "2026-12-02")
+        with ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                request = Request(f"http://127.0.0.1:{server.server_port}/api/sync/cancel?id={run_id}",
+                                  data=b"", method="POST")
+                with urlopen(request, timeout=4) as response:
+                    self.assertEqual(response.status, 200)
+                self.assertEqual(self.db.scalar("SELECT cancel_requested FROM sync_runs WHERE id=?", (run_id,)), 1)
             finally:
                 server.shutdown()
                 thread.join(timeout=4)

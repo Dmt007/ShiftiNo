@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS sync_runs (
   rows_written INTEGER NOT NULL DEFAULT 0,
   last_successful_snapshot_id INTEGER,
   retry_count INTEGER NOT NULL DEFAULT 0,
+  cancel_requested INTEGER NOT NULL DEFAULT 0,
   error_code TEXT,
   error_message TEXT
 );
