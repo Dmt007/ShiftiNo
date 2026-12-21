@@ -161,7 +161,7 @@ class CapacityOpeningTests(TestCase):
         self.assertTrue(titles["FCNewJoiner"].endswith(" (FCNJ)"))
         self.assertTrue(titles["FCNJ"].endswith(" (=FCNJ)"))
 
-    def test_repeated_shift_title_on_same_day_gets_numeric_suffix(self):
+    def test_shift_identity_includes_task_title_and_start_datetime(self):
         rows = [
             ("FCLowPerformer", "M", date(2026, 12, 6), "FC", 1, 1, "07:00", "17:00"),
             ("FCLowPerformer", "M", date(2026, 12, 6), "FC", 1, 1, "08:00", "18:00"),
@@ -170,7 +170,7 @@ class CapacityOpeningTests(TestCase):
                 io.BytesIO(files.read("shift-opening-Morning.xlsx")), read_only=True)) as book:
             generated = list(book.active.values)[1:]
         self.assertEqual(len(generated), 2)
-        self.assertEqual(generated[1][1], f"{generated[0][1]} (1)")
+        self.assertEqual(generated[1][1], generated[0][1])
         self.assertEqual({row[3] for row in generated}, {"1405/09/15 07:00:00", "1405/09/15 08:00:00"})
 
     def test_http_upload_and_errors(self):
