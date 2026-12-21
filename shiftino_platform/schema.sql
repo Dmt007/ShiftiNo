@@ -221,6 +221,8 @@ CREATE TABLE IF NOT EXISTS plans (
   capacity_plan_value INTEGER CHECK (capacity_plan_value >= 0),
   attendance_plan_value INTEGER CHECK (attendance_plan_value >= 0),
   source TEXT NOT NULL DEFAULT 'user',
+  opening_batch_id INTEGER,
+  opening_period TEXT CHECK (opening_period IN ('AM', 'PM')),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(work_date, department, location_code, shift_code)
@@ -366,6 +368,7 @@ CREATE TABLE IF NOT EXISTS opening_workbooks (
   workbook BLOB NOT NULL,
   PRIMARY KEY(batch_id, period)
 );
+CREATE INDEX IF NOT EXISTS idx_plans_opening_batch ON plans(opening_batch_id, opening_period);
 
 CREATE TABLE IF NOT EXISTS reservation_campaigns (
   id INTEGER PRIMARY KEY,

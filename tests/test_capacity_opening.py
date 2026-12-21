@@ -242,7 +242,8 @@ class CapacityOpeningTests(TestCase):
                         urlopen(url + "/workbook?batch=" + batch + "&period=AM")
                     self.assertEqual(deleted_file.exception.code, 404)
                     deleted_file.exception.close()
-                    self.assertEqual(db.scalar("SELECT COUNT(*) FROM plans"), 2)
+                    self.assertEqual(db.scalar("SELECT COUNT(*) FROM plans"), 1)
+                    self.assertEqual(db.scalar("SELECT COUNT(*) FROM plans WHERE opening_period='PM'"), 1)
                     for amount, expected in (("0", 0), ("250%2C000", 250_000)):
                         with urlopen(Request(url + "?deposit=" + amount, data=plan_bytes(row))) as response:
                             with ZipFile(io.BytesIO(response.read())) as archive, closing(load_workbook(

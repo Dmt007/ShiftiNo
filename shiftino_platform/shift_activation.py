@@ -39,7 +39,14 @@ def save_batch(db: Database, rows_by_period: dict, *, workbooks=None, plans=()) 
         conn.executemany("INSERT INTO opening_workbooks(batch_id,period,workbook) VALUES (?,?,?)",
                          ((batch, period, content) for period, content in (workbooks or {}).items()
                           if rows_by_period[period]))
-        db.write_plans(conn, plans)
+        plans = list(plans)
+        plans_by_period = {
+            period: [row for row in plans if row.get("shift_code") == period]
+            for period in PERIOD_NAMES
+        }
+        for period, period_plans in plans_by_period.items():
+            if period_plans:
+                db.write_plans(conn, period_plans, opening_batch_id=batch, opening_period=period)
     return batch
 
 
@@ -73,6 +80,7 @@ def delete_batch(db: Database, batch: int, period: str) -> None:
             if not deleted.rowcount:
                 raise ValueError("This batch was not found.")
             conn.execute("DELETE FROM opening_workbooks WHERE batch_id=? AND period=?", (batch, period))
+            conn.execute("DELETE FROM plans WHERE opening_batch_id=? AND opening_period=?", (batch, period))
             # Keep the generation ID reserved so stale tabs cannot act on a future batch.
     finally:
         _ACTIVATING.release()

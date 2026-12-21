@@ -153,6 +153,8 @@ class Database:
                 "updated_at": "TEXT",
                 "capacity_plan_value": "INTEGER CHECK (capacity_plan_value >= 0)",
                 "attendance_plan_value": "INTEGER CHECK (attendance_plan_value >= 0)",
+                "opening_batch_id": "INTEGER",
+                "opening_period": "TEXT CHECK (opening_period IN ('AM', 'PM'))",
             },
             "attendance_warning_checks": {
                 "tomorrow_open_shift_count": "INTEGER NOT NULL DEFAULT 0",
@@ -372,7 +374,8 @@ class Database:
             self.write_plans(conn, rows)
 
     @staticmethod
-    def write_plans(conn: sqlite3.Connection, rows: Iterable[dict[str, Any]]) -> None:
+    def write_plans(conn: sqlite3.Connection, rows: Iterable[dict[str, Any]], *,
+                    opening_batch_id: int | None = None, opening_period: str | None = None) -> None:
         stamp = now()
         def values(row: dict[str, Any]) -> tuple[Any, ...]:
             attendance = row.get("attendance_plan_value", row.get("plan_value"))
@@ -383,16 +386,19 @@ class Database:
                 int(capacity) if capacity is not None else None,
                 int(attendance) if attendance is not None else None,
                 row.get("source", "user"), stamp, stamp,
+                opening_batch_id, opening_period,
             )
 
         conn.executemany(
-            """INSERT INTO plans(work_date,department,location_code,shift_code,plan_value,capacity_plan_value,attendance_plan_value,source,created_at,updated_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?)
+            """INSERT INTO plans(work_date,department,location_code,shift_code,plan_value,capacity_plan_value,attendance_plan_value,source,created_at,updated_at,opening_batch_id,opening_period)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(work_date,department,location_code,shift_code) DO UPDATE SET
                  plan_value=COALESCE(excluded.attendance_plan_value,plans.plan_value),
                  capacity_plan_value=COALESCE(excluded.capacity_plan_value,plans.capacity_plan_value),
                  attendance_plan_value=COALESCE(excluded.attendance_plan_value,plans.attendance_plan_value),
-                 source=excluded.source,updated_at=excluded.updated_at""",
+                 source=excluded.source,updated_at=excluded.updated_at,
+                 opening_batch_id=COALESCE(excluded.opening_batch_id,plans.opening_batch_id),
+                 opening_period=COALESCE(excluded.opening_period,plans.opening_period)""",
             (values(row) for row in rows),
         )
 
