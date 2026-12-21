@@ -4,7 +4,6 @@ import csv
 import io
 import json
 import os
-import sys
 import threading
 import uuid
 from pathlib import Path
@@ -13,6 +12,7 @@ from openpyxl import load_workbook
 
 from .keys import mobile_for_sms
 from .panel_ui import layout
+from .runtime import runtime_directory
 from .sources import CdpClient, SourceError
 
 
@@ -30,10 +30,7 @@ GROUP_NAMES_BY_ID = {group_id: name for name, group_id in GROUPS.items()}
 MAX_UPLOAD = 32 * 1024 * 1024
 _PENDING: dict[str, dict] = {}
 _LOCK = threading.Lock()
-_PENDING_PATH = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
-if not getattr(sys, "frozen", False):
-    _PENDING_PATH = _PENDING_PATH.parent
-_PENDING_PATH = _PENDING_PATH / "data" / "group_management_pending.json"
+_PENDING_PATH = runtime_directory() / "group_management_pending.json"
 
 
 def _load_pending() -> None:

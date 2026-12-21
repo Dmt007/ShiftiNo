@@ -3,13 +3,13 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
+
+from .runtime import runtime_directory
 
 
 def profile_directory() -> Path:
-    root = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
-    return root / "chrome-cdp-profile"
+    return runtime_directory().parent / "chrome-cdp-profile"
 
 
 def chrome_executable() -> str | None:
