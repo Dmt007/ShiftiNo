@@ -40,9 +40,10 @@ SOURCE_LABELS = {
 
 def default_range() -> tuple[str, str]:
     today = datetime.now(ZoneInfo("Asia/Tehran")).date()
-    # Attendance updates always cover a rolling 30-day window, including today.
+    # Attendance updates cover the last 30 days and the next seven days.
     start = today - timedelta(days=29)
-    return start.isoformat(), today.isoformat()
+    end = today + timedelta(days=7)
+    return start.isoformat(), end.isoformat()
 
 
 def validate_range(date_from: object, date_to: object) -> tuple[str, str]:

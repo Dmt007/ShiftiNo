@@ -5,6 +5,8 @@ from contextlib import closing, redirect_stdout
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from unittest import TestCase
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -16,7 +18,7 @@ from openpyxl import Workbook
 from shiftino_platform import cli, scheduler
 from shiftino_platform.admin import Handler
 from shiftino_platform.db import Database
-from shiftino_platform.panel_sync import PANEL_UPDATE, PanelSync
+from shiftino_platform.panel_sync import PANEL_UPDATE, PanelSync, default_range
 from shiftino_platform.xlsx_export import write_sheet
 
 
@@ -41,6 +43,12 @@ class PanelReliabilityTests(TestCase):
         before = self.db.conn.total_changes
         self.db.init()
         self.assertEqual(self.db.conn.total_changes, before)
+
+    def test_default_update_range_includes_next_seven_days(self):
+        start, end = default_range()
+        today = datetime.now(ZoneInfo("Asia/Tehran")).date()
+        self.assertEqual(date.fromisoformat(start), today - timedelta(days=29))
+        self.assertEqual(date.fromisoformat(end), today + timedelta(days=7))
 
     def test_running_update_can_be_stopped_cooperatively(self):
         with TemporaryDirectory() as directory, closing(Database(Path(directory) / "test.db")) as db:
