@@ -204,6 +204,7 @@ SITE_LABELS = {"Mehrabad": "مرکز پردازش", "Zarand": "مرکز لجست
 
 def _shift_rows(totals: dict, addresses: dict, deposit: int) -> dict[str, list]:
     result = {"AM": [], "PM": []}
+    used_titles: dict[date, set[str]] = defaultdict(set)
     for (period, day, dep, site, start, end, groups, gender), capacity in sorted(totals.items()):
         task, title, default_gender = PROFILES[dep, site, period]
         if groups:
@@ -216,6 +217,12 @@ def _shift_rows(totals: dict, addresses: dict, deposit: int) -> dict[str, list]:
             title += " (" + "|".join(codes) + ")"
         if gender != default_gender:
             title += " · " + gender
+        base_title = title
+        suffix = 0
+        while title in used_titles[day]:
+            suffix += 1
+            title = f"{base_title} ({suffix})"
+        used_titles[day].add(title)
         end_day = day + timedelta(days=int(end <= start))
         duration = datetime.combine(end_day, end) - datetime.combine(day, start)
         # Round the prorated price to the nearest whole toman, with halves rounded up.
