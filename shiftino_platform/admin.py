@@ -4,8 +4,10 @@ import csv
 import io
 import json
 import os
+import sys
 import threading
 import time
+import traceback
 from collections import Counter
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
@@ -416,6 +418,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *_: object) -> None:
         return
+
+    def handle_one_request(self) -> None:
+        try:
+            super().handle_one_request()
+        except Exception:
+            details = traceback.format_exc()
+            log_path = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().with_name("shiftino_panel_error.log")
+            try:
+                with log_path.open("a", encoding="utf-8") as log:
+                    log.write(details + "\n")
+            except OSError:
+                pass
+            try:
+                self.send_error(500, "Shiftino panel request failed")
+            except Exception:
+                self.close_connection = True
 
     def _authorized(self) -> bool:
         expected = os.environ.get("SHIFTINO_ADMIN_TOKEN")
