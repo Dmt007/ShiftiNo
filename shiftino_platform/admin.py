@@ -39,6 +39,7 @@ from .people_performance import people_performance_rows
 from .plans import PLAN_DIMENSIONS, PLAN_VALUES, plan_entry, plan_key, plan_targets
 from .panel_sync import ATTENDANCE_WORKBOOK, LIVE_SOURCES, MAX_WORKBOOK_SIZE, SOURCES, PanelSync, UpdateInProgress, default_range, recover_interrupted_runs, validate_range
 from .report_dimensions import ATTENDANCE_JOIN_SQL, ATTENDANCE_OUTCOME_SQL, ATTENDANCE_RAW_SQL, BOOKING_KIND_SQL, REPORT_BOOKING_SQL, SHIFT_LOCATION_SQL, SHIFT_PERIOD_SQL, TEHRAN
+from .runtime import runtime_directory
 from .sources import CdpClient, SourceError
 from .sync_page import sync_page
 from .warning_views import warning_page
@@ -425,7 +426,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             details = traceback.format_exc()
             executable_directory = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
-            log_paths = (executable_directory / "shiftino_panel_error.log",
+            log_paths = (runtime_directory() / "logs" / "shiftino_panel_error.log",
+                         executable_directory / "shiftino_panel_error.log",
                          Path.cwd() / "shiftino_panel_error.log",
                          Path(os.environ.get("TEMP", ".")) / "shiftino_panel_error.log")
             for log_path in log_paths:

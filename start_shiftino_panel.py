@@ -11,6 +11,7 @@ from pathlib import Path
 
 from shiftino_platform.admin import Handler, run_panel
 from shiftino_platform.db import Database
+from shiftino_platform.runtime import ensure_runtime_directories
 from tools.import_shift_export import main as import_shift_export
 
 
@@ -91,7 +92,8 @@ def main():
     if server is None:
         webbrowser.open(url)
         return
-    with server, closing(Database(ROOT / "data" / "shiftino.db")) as db:
+    data_directory = ensure_runtime_directories()
+    with server, closing(Database(data_directory / "shiftino.db")) as db:
         db.init()
         webbrowser.open(url)
         run_panel(db, server, should_sync=lambda: not earlier_panel_running(port))

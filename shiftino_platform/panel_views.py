@@ -55,7 +55,9 @@ def overview(data: dict) -> str:
     metric_labels = (("wau", "WAU"), ("mau", "MAU"), ("reserve_per_agent", "Reservations / agent"), ("sah", "SAH"), ("sah_per_agent", "SAH / agent"), ("ala", "ALA"), ("churn_rate", "Churn rate"), ("top_10_share", "Top 10% share"))
     metric_options = "".join(f'<option value="{value}"{" selected" if value == metric else ""}>{label}</option>' for value, label in metric_labels)
     trend = k.get("trend", [])
-    max_reserve = max((float(row[metric] or 0) for row in trend), default=1)
+    # An empty database still has zero-valued trend buckets. Keep the chart
+    # renderable by using a non-zero scale for that valid state.
+    max_reserve = max((float(row[metric] or 0) for row in trend), default=1) or 1
     trend_bars = []
     for row in trend:
         height = max(6, round(100 * float(row[metric] or 0) / max_reserve))
