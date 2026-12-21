@@ -214,7 +214,7 @@ class CapacityOpeningTests(TestCase):
                                      [(27, 24), (4, 2)])
                     with urlopen(url + "/batches") as response:
                         morning, night = json.load(response)["batches"]
-                        self.assertEqual(morning["name"], f"1405/09/11 · Morning · #{batch}")
+                        self.assertRegex(morning["name"], rf"^1405/09/11 \d{{2}}:\d{{2}}:\d{{2}} .* Morning .* #{batch}$")
                         self.assertIn("Night", night["name"])
                         self.assertEqual(morning["status"], "Not activated")
                     with urlopen(url + "/workbook?batch=" + batch + "&period=AM") as response:

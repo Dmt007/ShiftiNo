@@ -59,7 +59,7 @@ def batches(db: Database) -> list[dict]:
         GROUP BY b.id,s.period ORDER BY b.id DESC,s.period""")
     for row in rows:
         created = datetime.fromisoformat(row["created_at"]).astimezone(TEHRAN)
-        row["name"] = f"{JalaliDate(created.date()):%Y/%m/%d} · {PERIOD_NAMES[row['period']]} · #{row['id']}"
+        row["name"] = f"{JalaliDate(created.date()):%Y/%m/%d} {created:%H:%M:%S} Â· {PERIOD_NAMES[row['period']]} Â· #{row['id']}"
         if row["unconfirmed"]:
             row["status"] = "Activation unconfirmed"
         elif row["active"] == row["count"]:
@@ -226,3 +226,4 @@ def activate(db: Database, batch: int, period: str, client: CdpClient) -> None:
     finally:
         _progress = None
         _ACTIVATING.release()
+
