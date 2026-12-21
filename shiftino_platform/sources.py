@@ -207,6 +207,25 @@ class CdpClient:
         self.profile = (profile or profile_directory()).resolve()
         self.on_progress = on_progress
         self._target_id: str | None = None
+        self._cancel_event = threading.Event()
+        self._active_ws = None
+        self._ws_lock = threading.Lock()
+
+    def cancel(self) -> None:
+        """Interrupt the active browser evaluation, if one is running."""
+
+        self._cancel_event.set()
+        with self._ws_lock:
+            ws = self._active_ws
+        if ws is not None:
+            try:
+                ws.close(timeout=0)
+            except Exception:
+                pass
+
+    def _check_cancelled(self) -> None:
+        if self._cancel_event.is_set():
+            raise SourceError("Update stopped by user.", "CANCELED")
 
     @staticmethod
     def _cdp_json(url: str, method: str = "GET", timeout: float = 2) -> Any:
@@ -267,6 +286,7 @@ class CdpClient:
             raise SourceError(f"Could not start Chrome: {exc}", "CHROME_START_FAILED") from exc
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
+            self._check_cancelled()
             try:
                 return self._endpoint()
             except SourceError:
@@ -305,6 +325,7 @@ class CdpClient:
                 raise SourceError("Could not open Shiftino in Chrome. Try the update again.", "CDP_CONNECT_FAILED") from exc
 
     def wait_for_session(self, *, reopen: bool = False, timeout: float = 300) -> dict[str, Any]:
+        self._check_cancelled()
         if not reopen:
             try:
                 tab = self.admin_tab()
@@ -321,6 +342,7 @@ class CdpClient:
                 self.on_progress("Waiting for Shiftino in Chrome. If prompted, sign in to continue this update.")
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
+                self._check_cancelled()
                 try:
                     tab = self.admin_tab()
                     ready = self._evaluate(tab, _SESSION_READY, timeout=5)
@@ -331,19 +353,23 @@ class CdpClient:
                         raise
                     if exc.code == "CDP_CONNECT_FAILED":
                         self.open_admin_tab()
-                time.sleep(1.5)
+                self._cancel_event.wait(1.5)
             raise SourceError("Timed out waiting for Shiftino. Sign in in Chrome and start the update again.", "LOGIN_TIMEOUT")
         finally:
             if self.on_progress:
                 self.on_progress(None)
 
     def _evaluate(self, tab: dict[str, Any], expression: str, timeout: float) -> Any:
+        self._check_cancelled()
         try:
             ws = websocket.create_connection(tab["webSocketDebuggerUrl"], timeout=5, suppress_origin=True,
                                              http_no_proxy=["127.0.0.1", "localhost", "::1"])
         except (OSError, websocket.WebSocketException) as exc:
             raise SourceError(str(exc), "CDP_CONNECT_FAILED") from exc
+        with self._ws_lock:
+            self._active_ws = ws
         try:
+            self._check_cancelled()
             ws.settimeout(timeout)
             ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": expression, "returnByValue": True, "awaitPromise": True}}))
             deadline = time.monotonic() + timeout
@@ -379,10 +405,15 @@ class CdpClient:
         except (TimeoutError, websocket.WebSocketTimeoutException) as exc:
             raise SourceError("Chrome timed out while reading Shiftino.", "CDP_TIMEOUT") from exc
         except (OSError, websocket.WebSocketException) as exc:
+            if self._cancel_event.is_set():
+                raise SourceError("Update stopped by user.", "CANCELED") from exc
             raise SourceError("The Chrome connection was interrupted.", "CDP_CONNECT_FAILED") from exc
         except (TypeError, ValueError) as exc:
             raise SourceError("Chrome returned an invalid response.", "CDP_EVALUATION_FAILED") from exc
         finally:
+            with self._ws_lock:
+                if self._active_ws is ws:
+                    self._active_ws = None
             ws.close(timeout=0)
 
     def _eval(self, expression: str) -> tuple[Any, int]:
@@ -717,6 +748,7 @@ class CdpClient:
         batch_size = 20
         try:
             for offset in range(0, len(shift_ids), batch_size):
+                self._check_cancelled()
                 if self.on_progress:
                     self.on_progress(f"Read reservations for {offset} of {len(shift_ids)} shifts…")
                 ids = shift_ids[offset:offset + batch_size]

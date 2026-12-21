@@ -136,6 +136,9 @@ class UpdateInProgress(Exception):
 
 
 class PanelSync:
+    _active_clients: dict[int, CdpClient] = {}
+    _active_clients_lock = threading.Lock()
+
     def __init__(self, db: Database):
         self.db = db
 
@@ -180,6 +183,7 @@ class PanelSync:
             raise ValueError("Select at least one source or choose an Excel file.")
         batch = f"{os.getpid()}:{uuid4().hex}"
         progress_total = len(sources) + int(workbook is not None and ATTENDANCE_WORKBOOK not in sources)
+        canceled_id = None
         with self.db.transaction() as conn:
             cursor = conn.execute(
                 """INSERT INTO sync_runs(
@@ -222,7 +226,12 @@ class PanelSync:
             )
             if not cursor.rowcount:
                 return None
-            return run_id
+            canceled_id = run_id
+        with self._active_clients_lock:
+            client = self._active_clients.get(canceled_id)
+        if client is not None:
+            client.cancel()
+        return canceled_id
 
     @staticmethod
     def _cancel_requested(db: Database, run_id: int) -> bool:
@@ -266,6 +275,7 @@ class PanelSync:
         workbook: bytes | Path | None,
     ) -> None:
         params = {"date_from": date_from, "date_to": date_to}
+        client: CdpClient | None = None
         try:
             with closing(Database(self.db.path)) as db:
                 progress_total = int(db.scalar("SELECT progress_total FROM sync_runs WHERE id=?", (run_id,)) or 0)
@@ -284,6 +294,8 @@ class PanelSync:
                     self._finish_canceled(db, run_id)
                     return
                 client = CdpClient(on_progress=show_browser_progress)
+                with self._active_clients_lock:
+                    self._active_clients[run_id] = client
                 self._set_progress(db, run_id, message="Connecting to Shiftino.")
                 shift_data_ready = True
                 shift_ids = None
@@ -376,6 +388,9 @@ class PanelSync:
         except Exception as exc:
             self.db.finish_run(run_id, "failed", 0, 0, 0, str(exc), "UPDATE_FAILED")
             self._set_progress(self.db, run_id, message="Update failed.")
+        finally:
+            with self._active_clients_lock:
+                self._active_clients.pop(run_id, None)
 
     @staticmethod
     def _import_workbook(

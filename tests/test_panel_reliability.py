@@ -54,6 +54,23 @@ class PanelReliabilityTests(TestCase):
             self.assertEqual((run["status"], run["error_code"], run["error_message"]),
                              ("failed", "CANCELED", "Update stopped by user."))
 
+    def test_cancel_closes_the_active_browser_connection(self):
+        from unittest.mock import Mock
+        from shiftino_platform.sources import CdpClient
+
+        with TemporaryDirectory() as directory, closing(Database(Path(directory) / "test.db")) as db:
+            db.init()
+            run_id = db.create_run(PANEL_UPDATE, "batch", "2026-12-01", "2026-12-02")
+            client = CdpClient()
+            socket = Mock()
+            client._active_ws = socket
+            PanelSync._active_clients[run_id] = client
+            try:
+                self.assertEqual(PanelSync(db).cancel(run_id), run_id)
+                socket.close.assert_called_once_with(timeout=0)
+            finally:
+                PanelSync._active_clients.pop(run_id, None)
+
     def test_scheduler_runs_sources_in_order_at_first_start(self):
         run = []
         with (
