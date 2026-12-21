@@ -30,6 +30,11 @@ def sync_page(date_from: str, date_to: str) -> str:
 <section class="panel surface" aria-labelledby="run-heading"><h2 id="run-heading">Update status</h2>
 <div id="app-notification" class="app-notification" role="status" aria-live="polite" hidden></div>
 <p id="run-summary" role="status">Looking for the latest update…</p>
+<div id="run-progress" class="run-progress" hidden>
+<div class="run-progress-head"><strong id="progress-stage">Preparing update</strong><span id="progress-percent">0%</span></div>
+<div class="run-progress-track"><div id="progress-fill"></div></div>
+<p id="progress-detail"></p>
+</div>
 <ul id="run-steps"></ul>
 <div class="run-links"><a href="/shift-performance">View shift report</a><a href="/sync-runs">Sync history</a></div>
 </section>
@@ -54,6 +59,11 @@ SYNC_STYLE = """
 #update-error{color:var(--bad);font-size:13px;margin:10px 0 0}
 #cancel-update{border-color:var(--bad);color:var(--bad);background:transparent}.update-actions{display:flex;gap:8px;flex-wrap:wrap}
 #run-summary{min-height:1.45em}#run-steps{list-style:none;margin:12px 0 0;padding:0}
+.run-progress{margin:14px 0 4px;padding:12px;border:1px solid var(--accent-border);border-radius:9px;background:var(--accent-tint)}
+.run-progress[hidden]{display:none}.run-progress-head{display:flex;justify-content:space-between;gap:12px;font-size:13px}
+.run-progress-track{height:9px;margin-top:8px;overflow:hidden;border-radius:99px;background:var(--line)}
+.run-progress-track>div{height:100%;width:0;border-radius:inherit;background:var(--accent);transition:width .35s ease}
+.run-progress p{margin:7px 0 0;color:var(--muted);font-size:12px;min-height:1.2em}
 .notification-test{display:flex;align-items:center;gap:10px;margin:12px 0 2px}.notification-test button{padding:7px 10px;font-size:12px}.notification-test span{color:var(--muted);font-size:12px}.app-notification{margin:0 0 12px;padding:10px 12px;border:1px solid var(--accent-border);border-radius:8px;background:var(--accent-tint);color:var(--ink);font-size:13px;font-weight:650}.app-notification[hidden]{display:none}
 #run-steps li{padding:10px 0;border-top:1px solid var(--line);font-size:13px}
 .step-top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
@@ -73,6 +83,11 @@ const cancel = document.querySelector('#cancel-update');
 const formError = document.querySelector('#update-error');
 const runSummary = document.querySelector('#run-summary');
 const steps = document.querySelector('#run-steps');
+const progress = document.querySelector('#run-progress');
+const progressStage = document.querySelector('#progress-stage');
+const progressPercent = document.querySelector('#progress-percent');
+const progressFill = document.querySelector('#progress-fill');
+const progressDetail = document.querySelector('#progress-detail');
 const testNotification = document.querySelector('#test-notification');
 const notificationTestStatus = document.querySelector('#notification-test-status');
 const appNotification = document.querySelector('#app-notification');
@@ -171,6 +186,16 @@ function renderRun(run) {
         ? `${run.error_code === 'CANCELED' ? 'Stopped' : (labels[run.status] || run.status)} · ${run.requested_from} to ${run.requested_to}${
             running && run.error_message ? ` · ${run.error_message}` : ''}`
         : 'No updates yet.';
+    progress.hidden = !run;
+    if (run) {
+        const percent = Number(run.progress_percent || 0);
+        progressStage.textContent = run.progress_message || run.error_message || 'Preparing update.';
+        progressPercent.textContent = `${percent}%`;
+        progressFill.style.width = `${percent}%`;
+        progressDetail.textContent = run.status === 'running'
+            ? `Stage ${run.progress_current || 0} of ${run.progress_total || 0} · started ${new Date(run.started_at).toLocaleTimeString()}`
+            : (run.error_message || 'Update finished.');
+    }
     steps.replaceChildren();
     if (!run) return;
     for (const step of run.steps) {
@@ -294,7 +319,7 @@ openShiftino.addEventListener('click', async () => {
     }
 });
 check.addEventListener('click', checkConnection);
-testNotification.addEventListener('click', async () => {
+if (testNotification && notificationTestStatus) testNotification.addEventListener('click', async () => {
     testNotification.disabled = true;
     notificationTestStatus.textContent = 'Sending test notification?';
     showAppNotification('Shiftino test notification', 'Browser notifications and sound are working.');

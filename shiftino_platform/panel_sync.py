@@ -28,7 +28,14 @@ SOURCES = {
 }
 LIVE_SOURCES = ("shifts", "shift_reservations", ATTENDANCE_WORKBOOK, "user_groups", "user_directory")
 MAX_WORKBOOK_SIZE = 32 * 1024 * 1024
-RUN_COLUMNS = "id,source_key,requested_from,requested_to,status,started_at,finished_at,rows_written,error_code,error_message,cancel_requested"
+RUN_COLUMNS = "id,source_key,requested_from,requested_to,status,started_at,finished_at,rows_written,error_code,error_message,cancel_requested,progress_current,progress_total,progress_message"
+SOURCE_LABELS = {
+    "shifts": "Shift capacity",
+    "shift_reservations": "Reservations",
+    "user_groups": "Users and groups",
+    "user_directory": "User directory",
+    "attendance_workbook": "Attendance workbook",
+}
 
 
 def default_range() -> tuple[str, str]:
@@ -150,6 +157,16 @@ class PanelSync:
             f"SELECT {RUN_COLUMNS} FROM sync_runs WHERE batch_id=? AND id<>? ORDER BY id",
             (run.pop("batch_id"), run["id"]),
         )
+        total = int(run.get("progress_total") or 0)
+        current = int(run.get("progress_current") or 0)
+        if total <= 0:
+            total = max(len(run["steps"]), 1)
+            current = sum(step["status"] != "running" for step in run["steps"])
+        run["progress_total"] = total
+        run["progress_current"] = min(current, total)
+        run["progress_percent"] = 100 if run["status"] != "running" else min(99, round(100 * current / total))
+        if not run.get("progress_message"):
+            run["progress_message"] = run.get("error_message") or "Preparing update."
         return run
 
     def start(
@@ -162,12 +179,14 @@ class PanelSync:
         if not sources and workbook is None:
             raise ValueError("Select at least one source or choose an Excel file.")
         batch = f"{os.getpid()}:{uuid4().hex}"
+        progress_total = len(sources) + int(workbook is not None and ATTENDANCE_WORKBOOK not in sources)
         with self.db.transaction() as conn:
             cursor = conn.execute(
-                """INSERT INTO sync_runs(batch_id,source_key,requested_from,requested_to,status,started_at)
-                   SELECT ?,?,?,?,'running',? WHERE NOT EXISTS (
+                """INSERT INTO sync_runs(
+                       batch_id,source_key,requested_from,requested_to,status,started_at,progress_total,progress_message)
+                   SELECT ?,?,?,?,'running',?,?,'Preparing update.' WHERE NOT EXISTS (
                    SELECT 1 FROM sync_runs WHERE source_key=? AND status='running')""",
-                (batch, PANEL_UPDATE, date_from, date_to, now(), PANEL_UPDATE),
+                (batch, PANEL_UPDATE, date_from, date_to, now(), progress_total, PANEL_UPDATE),
             )
             if not cursor.rowcount:
                 row = conn.execute("SELECT id FROM sync_runs WHERE source_key=? AND status='running' LIMIT 1", (PANEL_UPDATE,)).fetchone()
@@ -210,6 +229,26 @@ class PanelSync:
         return bool(db.scalar("SELECT cancel_requested FROM sync_runs WHERE id=?", (run_id,)))
 
     @staticmethod
+    def _set_progress(db: Database, run_id: int, current: int | None = None, total: int | None = None,
+                      message: str | None = None) -> None:
+        values = []
+        assignments = []
+        if current is not None:
+            assignments.append("progress_current=?")
+            values.append(current)
+        if total is not None:
+            assignments.append("progress_total=?")
+            values.append(total)
+        if message is not None:
+            assignments.append("progress_message=?")
+            values.append(message)
+        if not assignments:
+            return
+        values.append(run_id)
+        with db.transaction() as conn:
+            conn.execute(f"UPDATE sync_runs SET {','.join(assignments)} WHERE id=?", values)
+
+    @staticmethod
     def _finish_canceled(db: Database, run_id: int) -> None:
         steps = db.rows(
             "SELECT pages_read,rows_read,rows_written FROM sync_runs WHERE batch_id=(SELECT batch_id FROM sync_runs WHERE id=?) AND id<>?",
@@ -220,6 +259,7 @@ class PanelSync:
             *(sum(int(step[key] or 0) for step in steps) for key in ("pages_read", "rows_read", "rows_written")),
             error="Update stopped by user.", error_code="CANCELED",
         )
+        PanelSync._set_progress(db, run_id, message="Update stopped by user.")
 
     def _run(
         self, run_id: int, batch: str, date_from: str, date_to: str, sources: tuple[str, ...],
@@ -228,14 +268,23 @@ class PanelSync:
         params = {"date_from": date_from, "date_to": date_to}
         try:
             with closing(Database(self.db.path)) as db:
+                progress_total = int(db.scalar("SELECT progress_total FROM sync_runs WHERE id=?", (run_id,)) or 0)
+
                 def show_browser_progress(message: str | None) -> None:
                     with db.transaction() as conn:
-                        conn.execute("UPDATE sync_runs SET error_message=? WHERE id=?", (message, run_id))
+                        if message is None:
+                            conn.execute("UPDATE sync_runs SET error_message=NULL WHERE id=?", (run_id,))
+                        else:
+                            conn.execute(
+                                "UPDATE sync_runs SET error_message=?,progress_message=? WHERE id=?",
+                                (message, message, run_id),
+                            )
 
                 if self._cancel_requested(db, run_id):
                     self._finish_canceled(db, run_id)
                     return
                 client = CdpClient(on_progress=show_browser_progress)
+                self._set_progress(db, run_id, message="Connecting to Shiftino.")
                 shift_data_ready = True
                 shift_ids = None
                 connection_error = None
@@ -244,10 +293,12 @@ class PanelSync:
                         client.wait_for_session()
                     except SourceError as exc:
                         connection_error = exc
-                for source in sources:
+                for index, source in enumerate(sources, 1):
                     if self._cancel_requested(db, run_id):
                         self._finish_canceled(db, run_id)
                         return
+                    self._set_progress(db, run_id, current=index, total=progress_total,
+                                       message=f"Updating {SOURCE_LABELS.get(source, source)}.")
                     error = connection_error
                     if not error and source == "shift_reservations" and not shift_data_ready:
                         error = SourceError("Reservations were skipped because the shift update was incomplete.", "SHIFTS_INCOMPLETE")
@@ -285,6 +336,9 @@ class PanelSync:
                     if self._cancel_requested(db, run_id):
                         self._finish_canceled(db, run_id)
                         return
+                    current = len(sources) + 1
+                    self._set_progress(db, run_id, current=current, total=progress_total,
+                                       message="Importing attendance workbook.")
                     self._import_workbook(db, batch, date_from, date_to, workbook)
                 if self._cancel_requested(db, run_id):
                     self._finish_canceled(db, run_id)
@@ -310,6 +364,8 @@ class PanelSync:
                     error=warning_error or ("Review each source below." if status != "succeeded" else None),
                     error_code="WARNING_CHECK_FAILED" if warning_error else None,
                 )
+                self._set_progress(db, run_id, current=progress_total, total=progress_total,
+                                   message="Update complete." if status == "succeeded" else "Update finished with issues.")
                 if play_alert and os.name == "nt":
                     import winsound
 
@@ -319,6 +375,7 @@ class PanelSync:
                         pass
         except Exception as exc:
             self.db.finish_run(run_id, "failed", 0, 0, 0, str(exc), "UPDATE_FAILED")
+            self._set_progress(self.db, run_id, message="Update failed.")
 
     @staticmethod
     def _import_workbook(

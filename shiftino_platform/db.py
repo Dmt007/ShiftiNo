@@ -140,6 +140,9 @@ class Database:
                 "last_successful_snapshot_id": "INTEGER",
                 "retry_count": "INTEGER NOT NULL DEFAULT 0",
                 "cancel_requested": "INTEGER NOT NULL DEFAULT 0",
+                "progress_current": "INTEGER NOT NULL DEFAULT 0",
+                "progress_total": "INTEGER NOT NULL DEFAULT 0",
+                "progress_message": "TEXT",
             },
             "raw_source_snapshots": {
                 "payload_type": "TEXT NOT NULL DEFAULT 'json'",
