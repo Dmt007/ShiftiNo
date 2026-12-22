@@ -55,6 +55,10 @@ class Database:
     def init(self) -> None:
         with self._lock:
             schema = SCHEMA.read_text(encoding="utf-8")
+            # The schema creates an index on these columns.  Add them before
+            # running the schema script so an older database can reach the
+            # regular migration pass below without failing during CREATE INDEX.
+            self._migrate_plan_columns_for_schema_index()
             self.conn.executescript(schema)
             self._migrate_warning_batches(schema)
             self._migrate_existing_schema()
@@ -77,6 +81,17 @@ class Database:
                 SELECT batch_id, mobile, source_user_id, employee_code, sent_at
                 FROM warning_recipients WHERE sent_at IS NOT NULL""")
             self.conn.commit()
+
+    def _migrate_plan_columns_for_schema_index(self) -> None:
+        columns = {row[1] for row in self.conn.execute("PRAGMA table_info(plans)")}
+        if not columns:
+            return
+        for name, definition in {
+            "opening_batch_id": "INTEGER",
+            "opening_period": "TEXT CHECK (opening_period IN ('AM', 'PM'))",
+        }.items():
+            if name not in columns:
+                self.conn.execute(f"ALTER TABLE plans ADD COLUMN {name} {definition}")
 
     def _backfill_deactivation_reasons(self) -> None:
         # Older attendance actions identify the recipient and batch. Account status alone
