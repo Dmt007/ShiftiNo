@@ -514,6 +514,17 @@ class CdpClient:
                 if (response.status === 429) recordLimit(response, 0, true);
                 if (!response.ok && response.type !== 'opaqueredirect') throw Error('Shiftino rejected member removal (HTTP '+response.status+').');
             }};
+            const removeMembers = async (groupId, members) => {{
+                const concurrency = 4;
+                let next = 0;
+                const worker = async () => {{
+                    while (next < members.length) {{
+                        const index = next++;
+                        await remove(groupId, members[index].id);
+                    }}
+                }};
+                await Promise.all(Array.from({{length: Math.min(concurrency, members.length)}}, worker));
+            }};
             const checkpointKey=JSON.stringify(assignments.map(item=>[item.id,item.numbers]));
             if (!window.shiftinoGroupManagementCheckpoint || window.shiftinoGroupManagementCheckpoint.key!==checkpointKey) window.shiftinoGroupManagementCheckpoint={{key:checkpointKey,cleared:{{}},users:null,selectedByGroup:null,importMissing:[],added:{{}},fallbackAdded:false}};
             const checkpoint=window.shiftinoGroupManagementCheckpoint;
@@ -523,7 +534,7 @@ class CdpClient:
                 const detail=await fetchProps('/admin/user-groups/'+encodeURIComponent(item.id),1);
                 const members=detail.props.assignedUsers || detail.props.members || detail.props.users || [];
                 assigned.push(...members.map(user=>({{...user,group:item.group}})));
-                for (const user of members) await remove(item.id,user.id);
+                await removeMembers(item.id, members);
                 checkpoint.cleared[item.id]=true;
             }}
             const users=checkpoint.users !== null ? checkpoint.users : [];
@@ -557,7 +568,9 @@ class CdpClient:
             window.shiftinoGroupManagementCheckpoint=null;
             return JSON.stringify({{cleared:assigned.length,assigned:selectedTotal,import_missing:importMissing,fallback_added:fallback.length,missing:unresolved,groups:assignments.map(item=>item.group)}});
         }})()"""
-        value = self._evaluate(self.wait_for_session(), expression, timeout=900)
+        # Group replacement can remove a large membership set one request at a time.
+        # Keep the browser evaluation alive until the operation completes.
+        value = self._evaluate(self.wait_for_session(), expression, timeout=3600)
         try:
             result = json.loads(value)
         except (TypeError, ValueError) as exc:

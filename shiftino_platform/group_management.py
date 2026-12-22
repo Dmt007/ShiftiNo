@@ -142,15 +142,31 @@ def execute_batch(tokens: list[str], client: CdpClient | None = None) -> dict:
     return result | {"groups": groups}
 
 
-def page() -> str:
+def page(history: list[dict] | None = None) -> str:
     options = "".join(f'<option value="{name}">{name}</option>' for name in GROUPS)
     content = f'''<section class="panel surface group-manager">
 <div class="group-manager-head"><div><span class="eyebrow">GROUP MANAGEMENT</span><h2>Update user groups</h2><p>Add one workbook per group, review the full batch, then apply all groups together.</p></div></div>
 <div class="group-flow"><span>1. Select group</span><span>2. Upload Excel</span><span>3. Add to batch</span><span>4. Apply all groups</span></div>
 <form id="group-form"><label>Target group<select id="group-select" required>{options}</select></label><div class="group-upload"><label id="group-dropzone" class="group-dropzone" for="group-file"><span class="group-drop-icon" aria-hidden="true">⇧</span><strong>Drop Excel or CSV here</strong><small>or click to choose a file · up to 32 MB</small><span id="group-file-name">No file selected</span><input id="group-file" type="file" accept=".xlsx,.xlsm,.csv" required></label></div><button class="primary" type="submit">Preview upload</button></form>
 <div id="group-preview" class="group-preview" hidden></div>
+<section class="group-history"><h3>Recent group updates</h3>{_history_markup(history or [])}</section>
  </section>'''
     return layout("/group-management", "Group management", "Replace managed Shiftino groups from an Excel phone list.", content, style=STYLE, script=SCRIPT)
+
+
+def _history_markup(rows: list[dict]) -> str:
+    if not rows:
+        return '<p class="group-history-empty">No group updates have been recorded.</p>'
+    items = []
+    for row in rows:
+        try:
+            details = json.loads(row.get("details_json") or "{}")
+        except (TypeError, ValueError):
+            details = {}
+        action = row.get("action", "").removeprefix("group_management_").replace("_", " ").title()
+        summary = " · ".join(f"{key}: {value}" for key, value in details.items() if value not in (None, "", [], {}))
+        items.append(f'<li><strong>{action}</strong> <span>{row.get("created_at", "")}</span><p>{summary or "No details"}</p></li>')
+    return '<ul class="group-history-list">' + "".join(items) + '</ul>'
 
 
 STYLE = '''.group-manager{max-width:980px}.group-manager-head h2{margin:5px 0;font-size:22px}.group-manager-head p{margin:0;color:var(--muted);font-size:13px}.group-flow{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0;padding:10px;border:1px solid var(--line);border-radius:8px;color:var(--muted);font-size:12px}.group-flow span{padding:5px 9px;border-radius:6px;background:var(--table-stripe)}#group-form{display:grid;grid-template-columns:1fr 1.4fr auto;align-items:end;gap:12px}.group-manager label{display:grid;gap:6px;font-size:12px;font-weight:650}.group-manager select{height:40px;padding:7px 9px;border:1px solid var(--field-border);border-radius:8px;background:var(--field);color:var(--ink)}.group-dropzone{min-height:84px;display:grid;place-items:center;gap:3px;padding:10px;border:1px dashed var(--accent-border);border-radius:9px;background:var(--field);color:var(--ink);cursor:pointer;text-align:center}.group-dropzone:hover,.group-dropzone.is-dragging{border-color:var(--accent);background:var(--accent-tint)}.group-dropzone input{position:absolute;width:1px;height:1px;opacity:0}.group-dropzone strong{font-size:12px}.group-dropzone small,.group-file-name{color:var(--muted);font-size:10px}.group-file-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.group-drop-icon{font-size:18px;color:var(--accent-text)}.group-preview{margin-top:18px;padding:14px;border:1px solid var(--accent-border);border-radius:10px;background:var(--accent-tint)}.group-preview h3{margin:0 0 8px;font-size:15px}.group-preview p{margin:5px 0;color:var(--muted);font-size:12px}.group-preview .danger{color:var(--bad)}.group-preview button{margin-top:12px;margin-inline-end:8px}.group-preview .secondary{background:transparent;color:var(--accent-text);border:1px solid var(--accent-border)}.group-progress{margin:12px 0}.group-progress-track{height:8px;overflow:hidden;border-radius:99px;background:var(--line)}.group-progress-fill{height:100%;width:0;border-radius:inherit;background:var(--accent);transition:width .35s ease}.group-progress-label{display:flex;justify-content:space-between;margin-top:6px;color:var(--muted);font-size:11px}@media(max-width:700px){#group-form{grid-template-columns:1fr}.group-flow{flex-direction:column}}'''

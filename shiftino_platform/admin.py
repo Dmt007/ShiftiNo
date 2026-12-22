@@ -1026,6 +1026,7 @@ class Handler(BaseHTTPRequestHandler):
                 raw_tokens = fields.get("tokens", fields.get("token", []))
                 if isinstance(raw_tokens, str):
                     raw_tokens = [raw_tokens]
+                self.db.audit("group_management_started", self.client_address[0], self.path, {"token_count": len(raw_tokens)})
                 result = execute_group_management_batch([str(token) for token in raw_tokens], CdpClient())
                 self.db.audit("group_management_finalized", self.client_address[0], self.path, {
                     "groups": result.get("groups", []),
@@ -1037,6 +1038,7 @@ class Handler(BaseHTTPRequestHandler):
                 })
                 return self.send_json(result)
             except (OSError, ValueError, SourceError) as exc:
+                self.db.audit("group_management_failed", self.client_address[0], self.path, {"error": str(exc)})
                 return self.send_json({
                     "error": str(exc),
                     "code": getattr(exc, "code", "GROUP_UPDATE_FAILED"),
@@ -1228,7 +1230,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == REPORTS_PATH:
             return self.send_body(reports_page())
         if path == "/group-management":
-            return self.send_body(group_management_page())
+            history = self.db.rows("SELECT action,details_json,created_at FROM audit_log WHERE action LIKE 'group_management_%' ORDER BY id DESC LIMIT 20")
+            return self.send_body(group_management_page(history))
         if path in {HR_PATH, HR_EXPORT}:
             return self.serve_hr_report(query, export=path == HR_EXPORT)
         if path == WARNING_PATH:
